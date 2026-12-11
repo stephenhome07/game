@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#07111f" />
+  <title>高中理科不可思議之迷宮</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <header class="topbar">
+      <div class="brand-lockup">
+        <img src="./assets/sprites/town-emblem.png" alt="" class="brand-emblem" onerror="this.style.display='none'" />
+        <div><span class="eyebrow">HO YU COLLEGE · SCIENCE LAB</span><h1 data-i18n="title">高中理科不可思議之迷宮</h1></div>
+      </div>
+      <div class="top-actions">
+        <span id="connectionBadge" class="status-pill offline">LOCAL MODE</span>
+        <button id="langToggle" class="ghost-button">EN</button>
+        <button id="teacherButton" class="ghost-button">教師</button>
+      </div>
+    </header>
+
+    <main>
+      <section id="loginScreen" class="screen login-screen">
+        <div class="login-art"><img src="./assets/sprites/hero-classes.png" alt="三大理科職業像素圖" /></div>
+        <div class="login-card panel">
+          <span class="eyebrow">PHYSICS × CHEMISTRY</span>
+          <h2 data-i18n="loginTitle">登入你的理科冒險</h2>
+          <p class="muted" data-i18n="loginIntro">輸入學號與 PIN。離線展示模式可使用 demo / 0000。</p>
+          <label><span data-i18n="studentId">學號</span><input id="studentIdInput" autocomplete="username" placeholder="s23070012" /></label>
+          <label><span data-i18n="pin">4 位 PIN</span><input id="pinInput" type="password" inputmode="numeric" maxlength="12" placeholder="0000" /></label>
+          <div class="login-row"><label class="select-label"><span data-i18n="language">語言</span><select id="loginLang"><option value="zh">繁體中文</option><option value="en">English</option></select></label><button id="loginButton" class="primary-button" data-i18n="enter">進入實驗室</button></div>
+          <p id="loginNotice" class="notice"></p>
+          <div class="demo-note"><b>DEMO</b><span>demo / 0000 · 可離線試玩</span></div>
+        </div>
+      </section>
+
+      <section id="gameScreen" class="screen hidden">
+        <div class="player-strip panel">
+          <div class="player-id"><div id="playerAvatar" class="avatar">⚗</div><div><strong id="playerName">學生</strong><span id="playerMeta">LV 1 · 未創角</span></div></div>
+          <div class="resource"><span>HP</span><div class="bar"><i id="hpBar"></i></div><b id="hpText">100 / 100</b></div>
+          <div class="resource"><span>MP</span><div class="bar mana"><i id="mpBar"></i></div><b id="mpText">30 / 30</b></div>
+          <div class="stat-chip"><span>EXP</span><b id="expText">0</b></div><div class="stat-chip"><span>G</span><b id="goldText">0</b></div><div class="stat-chip"><span>★</span><b id="pointsText">0</b></div>
+        </div>
+
+        <div id="townView" class="view-grid">
+          <aside class="town-hero panel">
+            <div class="hero-cover"><div class="scanline"></div><img id="townHeroImage" src="./assets/sprites/hero-classes.png" alt="" /></div>
+            <span class="eyebrow" data-i18n="town">地下研究城 · TOWN</span>
+            <h2 id="townGreeting">歡迎回到可譽實驗室</h2>
+            <p class="muted" data-i18n="townIntro">在裝備、題庫與迷宮之間整備。每 5 層都有新的理科首領。</p>
+            <div class="town-actions"><button class="facility active" data-facility="dungeon"><span>⛩️</span><b data-i18n="enterDungeon">進入迷宮</b><small>1F–100F</small></button><button class="facility" data-facility="loadout"><span>🎒</span><b data-i18n="loadout">角色與配裝</b><small>7 選 4 技能</small></button><button class="facility" data-facility="shop"><span>🛒</span><b data-i18n="shop">商店與鐵匠</b><small>GOLD / POINTS</small></button><button class="facility" data-facility="tavern"><span>🍺</span><b data-i18n="tavern">酒館與排行</b><small>RTDB LOBBY</small></button></div>
+          </aside>
+          <section id="townPanel" class="panel content-panel"></section>
+        </div>
+
+        <div id="dungeonView" class="hidden dungeon-layout">
+          <section class="game-panel panel">
+            <div class="section-heading"><div><span class="eyebrow">FLOOR <span id="floorLabel">1</span></span><h2 id="zoneLabel">廢棄力學實驗室</h2></div><div class="run-actions"><button id="mapButton" class="ghost-button">M 地圖</button><button id="townButton" class="ghost-button">回城</button></div></div>
+            <div class="dungeon-stage"><canvas id="dungeonCanvas" width="624" height="624"></canvas><div id="bossBanner" class="boss-banner hidden"></div></div>
+            <div class="battle-log" id="battleLog"></div>
+            <div class="touch-controls"><div class="dpad"><button data-move="up">▲</button><div><button data-move="left">◀</button><button data-move="wait">•</button><button data-move="right">▶</button></div><button data-move="down">▼</button></div><div class="skill-pad" id="skillPad"></div></div>
+          </section>
+          <aside class="side-panel"><div class="panel minimap-panel"><div class="section-heading compact"><h3 data-i18n="minimap">探索地圖</h3><span id="floorProgress">0%</span></div><canvas id="minimap" width="220" height="220"></canvas></div><div class="panel run-panel"><h3 data-i18n="runBag">本局腰帶</h3><div id="beltSlots" class="belt-slots"></div><div class="run-stats"><span><b id="runGold">0</b> G</span><span><b id="runExp">0</b> EXP</span><span><b id="runKills">0</b> KOs</span></div></div><div class="panel tip-panel"><b>秒答規則</b><p>普通小怪普攻不彈題。技能、爆擊追擊，以及 BOSS 戰每次攻擊會出現 12 秒概念題。</p></div></aside>
+        </div>
+
+        <div id="modalLayer" class="modal-layer hidden"><div id="quizModal" class="quiz-card panel hidden"><div class="quiz-top"><span class="eyebrow">SCIENCE CHECK</span><span id="quizTimer">12</span></div><div class="timer-line"><i id="quizTimerBar"></i></div><p id="quizSubject" class="subject-tag">PHY · Concept</p><h2 id="quizQuestion"></h2><div id="quizOptions" class="quiz-options"></div><p id="quizExplanation" class="explanation"></p></div><div id="storyModal" class="story-card panel hidden"><span class="eyebrow">LAB ARCHIVE</span><h2 id="storyTitle"></h2><p id="storyText"></p><button id="storyClose" class="primary-button">繼續</button></div><div id="confirmModal" class="confirm-card panel hidden"><h2 id="confirmTitle"></h2><p id="confirmText"></p><div class="modal-actions"><button id="confirmYes" class="primary-button">確定</button><button id="confirmNo" class="ghost-button">取消</button></div></div></div>
+      </section>
+    </main>
+    <footer><span>Hoyu Science Mystery Dungeon · Phase 2 prototype</span><span>GitHub Pages ready · Firebase optional</span></footer>
+  </div>
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>
