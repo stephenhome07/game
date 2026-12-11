@@ -1,8 +1,9 @@
-// src/visualEngine.js — 9x9 大特寫鏡頭 + 角色腳下 HP/MP 雙能量條 + 智能去背與 60FPS 動畫引擎11
+// src/visualEngine.js — 9x9 大視角 + 腳下 HP/MP 條 + 遠程投射物飛行特效 + 頭像與小人去背動畫引擎
 
 const cellCache = new Map();
 const trackers = new Map();
 const fxList = [];
+const projectiles = [];
 let loopStarted = false;
 let styleInjected = false;
 let engineRefs = null;
@@ -14,7 +15,6 @@ const MOB_INDEX = {
 };
 const FLYING_KEYWORDS = ['蝙蝠', '阿米巴', '棱鏡', '蝠', '魔人', '熾天使', '惡魔', '死神', '金龍', '魔神'];
 
-// 自動注入放大畫布、8 格腰帶空格、留言時間與迷宮彈窗樣式（免手動改 styles.css）
 function injectEnhancementStyles() {
   if (styleInjected) return;
   styleInjected = true;
@@ -22,7 +22,11 @@ function injectEnhancementStyles() {
   st.textContent = `
     .dungeon-layout { grid-template-columns: minmax(0, 1fr) 310px !important; align-items: start; }
     .dungeon-stage { padding: 8px !important; }
-    .dungeon-stage canvas { width: min(100%, 760px) !important; height: auto !important; border-radius: 4px; }
+    .dungeon-stage canvas { width: min(100%, 760px) !important; height: auto !important; border-radius: 4px; cursor: crosshair; }
+    #playerAvatar { cursor: pointer; overflow: hidden; position: relative; border: 2px solid #50e0e1; transition: .15s; }
+    #playerAvatar:hover { transform: scale(1.06); box-shadow: 0 0 10px rgba(80,224,225,.5); }
+    #playerAvatar img { width: 100%; height: 100%; object-fit: cover; image-rendering: pixelated; display: block; }
+    .mini-avatar { width: 24px; height: 24px; border-radius: 4px; object-fit: cover; image-rendering: pixelated; vertical-align: middle; margin-right: 5px; border: 1px solid #39688c; background: #071522; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; }
     .belt-slots { display: grid !important; grid-template-columns: repeat(4, 1fr) !important; gap: 8px !important; margin-top: 8px; }
     .belt-slot {
       aspect-ratio: 1; border: 2px solid #2a506d; background: #071522; border-radius: 4px;
@@ -40,14 +44,17 @@ function injectEnhancementStyles() {
     .chat-box { max-height: 320px; overflow-y: auto; display: grid; gap: 8px; padding-right: 4px; }
     .side-chat { max-height: 190px !important; overflow-y: auto; display: grid; gap: 6px; }
     .chat-item { border-bottom: 1px solid rgba(42, 80, 109, 0.65); padding: 6px 2px; font-size: 12px; }
-    .chat-meta { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; margin-bottom: 3px; }
-    .chat-author { color: #50e0e1; font-weight: 700; font-size: 11px; }
+    .chat-meta { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 3px; }
+    .chat-author { color: #50e0e1; font-weight: 700; font-size: 11px; display: flex; align-items: center; }
     .chat-time { color: #8daac1; font-size: 10px; white-space: nowrap; font-family: monospace; }
     .chat-body { color: #eff8ff; line-height: 1.45; word-break: break-word; white-space: pre-wrap; margin: 0; }
-    .custom-modal-card { width: min(560px, 100%); max-height: 85vh; overflow-y: auto; padding: 22px; }
+    .custom-modal-card { width: min(580px, 100%); max-height: 86vh; overflow-y: auto; padding: 22px; }
     .stat-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 8px; }
     .stat-line { display: flex; justify-content: space-between; align-items: center; background: #081726; border: 1px solid #234661; padding: 7px 10px; border-radius: 4px; }
     .equip-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; background: #081726; border: 1px solid #234661; padding: 9px 11px; border-radius: 4px; margin-top: 7px; }
+    .atk-main-btn { background: linear-gradient(180deg, #2a6f8e, #153c56) !important; border: 2px solid #50e0e1 !important; color: #fff !important; font-weight: 800; }
+    .danger-btn { border-color: #ff5c7c !important; color: #ff8fa3 !important; }
+    .danger-btn:hover { background: rgba(255, 79, 109, 0.18) !important; }
     @media (max-width: 900px) { .dungeon-layout { grid-template-columns: 1fr !important; } }
   `;
   document.head.appendChild(st);
@@ -237,6 +244,21 @@ function spawnAttackFx(x, y, job, now) {
   fxList.push({ x, y, color, job: job || 'WARRIOR', start: now, dur: 260 });
 }
 
+// 弓箭與奧術魔彈遠程飛行特效
+export function spawnProjectileFx(sx, sy, tx, ty, style = 'arrow') {
+  const pTr = trackers.get('player');
+  if (pTr) {
+    if (tx < sx) pTr.flip = true;
+    else if (tx > sx) pTr.flip = false;
+  }
+  projectiles.push({
+    sx, sy, tx, ty,
+    style, // 'arrow' | 'magic'
+    start: performance.now(),
+    dur: 170
+  });
+}
+
 export function attachVisualEngine(state, zoneFor, BOSSES, tx, statsFn) {
   engineRefs = { state, zoneFor, BOSSES, tx, statsFn };
   injectEnhancementStyles();
@@ -321,7 +343,6 @@ function drawFrame(now) {
   if (c.width < 720) { c.width = 720; c.height = 720; }
   const ctx = c.getContext('2d');
 
-  // 預設 9x9 大特寫鏡頭（每格 80px，人物與怪物放大超過 2 倍！）
   const view = d.zoomOut ? 13 : 9;
   const half = (view - 1) / 2;
   const tile = c.width / view;
@@ -335,8 +356,9 @@ function drawFrame(now) {
   const camX = pTr.rx - half, camY = pTr.ry - half;
   const z = zoneFor(d.floor);
   const pulse = 0.5 + 0.5 * Math.sin(now * 0.004);
+  const atkRange = job === 'WARRIOR' ? 1 : 3;
 
-  // 1. 繪製放大後的迷宮地磚
+  // 1. 迷宮地磚 + 遠程射程微光輔助提示
   const startX = Math.floor(camX) - 1, startY = Math.floor(camY) - 1;
   for (let gy = startY; gy <= startY + view + 2; gy++) {
     for (let gx = startX; gx <= startX + view + 2; gx++) {
@@ -370,7 +392,14 @@ function drawFrame(now) {
         ctx.fillRect(px + tile * 0.43, py + tile * 0.43, 5, 5);
         ctx.globalAlpha = 1;
       }
-      ctx.strokeStyle = 'rgba(80, 224, 225, 0.11)';
+
+      // 弓手與法師 3 格射程微淡邊框提示
+      const gridDist = Math.max(Math.abs(gx - d.player.x), Math.abs(gy - d.player.y));
+      if (atkRange > 1 && gridDist >= 1 && gridDist <= atkRange) {
+        ctx.strokeStyle = job === 'RANGER' ? 'rgba(80, 224, 225, 0.22)' : 'rgba(255, 123, 176, 0.22)';
+      } else {
+        ctx.strokeStyle = 'rgba(80, 224, 225, 0.1)';
+      }
       ctx.lineWidth = 1;
       ctx.strokeRect(px, py, tile, tile);
     }
@@ -404,8 +433,8 @@ function drawFrame(now) {
     }
   }
 
-  // 3. 角色與怪物繪製器（含主角腳下雙能量條 HP + MP）
-  const drawAnimatedActor = (tr, kind, spriteIdx, fallbackIcon, scaleMult, isFlying, isBoss, hpRatio, isPlayer) => {
+  // 3. 角色與怪物繪製器
+  const drawAnimatedActor = (tr, kind, spriteIdx, fallbackIcon, scaleMult, isFlying, isBoss, hpRatio, isPlayer, inAtkRange) => {
     const basePx = (tr.rx - camX + 0.5) * tile;
     const basePy = (tr.ry - camY + (isPlayer ? 0.78 : 0.85)) * tile;
 
@@ -424,6 +453,20 @@ function drawFrame(now) {
     const stretchY = isFlying ? 1 : (1 + wave * 0.065);
     const hurtShake = now < tr.hurtUntil ? Math.sin(now * 0.09) * 4.5 : 0;
 
+    // 射程內可點擊鎖定準星環
+    if (!isPlayer && inAtkRange) {
+      ctx.save();
+      ctx.translate(basePx, basePy - 3);
+      ctx.scale(1, 0.45);
+      ctx.strokeStyle = `rgba(255, 200, 87, ${0.4 + pulse * 0.4})`;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.arc(0, 0, tile * 0.42, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     if (isBoss) {
       ctx.save();
       ctx.translate(basePx, basePy - 4);
@@ -436,14 +479,12 @@ function drawFrame(now) {
       ctx.restore();
     }
 
-    // 腳底陰影
     const shadowScale = Math.max(0.55, 1 - (hoverPx + hopPx) / (tile * 1.1));
     ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
     ctx.beginPath();
     ctx.ellipse(basePx + lx, basePy - 2 + ly, tile * 0.31 * shadowScale * scaleMult, tile * 0.12 * shadowScale * scaleMult, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // 精靈本體（放大比例提升）
     const im = state.assets[kind];
     const targetSize = tile * 0.96 * scaleMult;
     ctx.save();
@@ -469,7 +510,6 @@ function drawFrame(now) {
     }
     ctx.restore();
 
-    // 主角腳底正下方：繪製 HP BAR + MP BAR！
     if (isPlayer) {
       const curHp = Math.max(0, p.hp ?? st.maxHp);
       const curMp = Math.max(0, p.mp ?? st.maxMp);
@@ -480,24 +520,20 @@ function drawFrame(now) {
       const bx = Math.round(basePx - barW / 2);
       const by = Math.round(basePy + 4);
 
-      // 深色底框
       ctx.fillStyle = 'rgba(4, 10, 18, 0.92)';
       ctx.fillRect(bx - 2, by - 2, barW + 4, hpH + mpH + 5);
 
-      // 第 1 條：HP 條（高血翠綠，半血金黃，殘血鮮紅）
       ctx.fillStyle = '#1e293b';
       ctx.fillRect(bx, by, barW, hpH);
       ctx.fillStyle = pHpRatio > 0.5 ? '#4ade80' : pHpRatio > 0.25 ? '#fbbf24' : '#ff4f6d';
       ctx.fillRect(bx, by, Math.round(barW * pHpRatio), hpH);
 
-      // 若有護盾，在 HP 條外圍加亮青護盾邊框
       if ((p.shield || 0) > 0) {
         ctx.strokeStyle = '#50e0e1';
         ctx.lineWidth = 1.5;
         ctx.strokeRect(bx - 1, by - 1, barW + 2, hpH + 2);
       }
 
-      // 第 2 條：MP 條（亮藍魔力條）
       const mpY = by + hpH + 1;
       ctx.fillStyle = '#172554';
       ctx.fillRect(bx, mpY, barW, mpH);
@@ -506,7 +542,6 @@ function drawFrame(now) {
       return;
     }
 
-    // 怪物頭頂血條
     if (hpRatio != null && hpRatio < 1) {
       const bw = tile * (isBoss ? 1.15 : 0.78);
       const bh = isBoss ? 7 : 5;
@@ -523,12 +558,15 @@ function drawFrame(now) {
   const isBossFloor = d.floor % 5 === 0;
   d.enemies.forEach((e, idx) => {
     const eid = e.id || (e._vid = e._vid || `boss_${d.floor}_${idx}`);
+    const gDist = Math.max(Math.abs(e.x - d.player.x), Math.abs(e.y - d.player.y));
     const tr = syncEntity(eid, e.x, e.y, e.hp, now, () => {
-      pTr.lungeX = Math.sign(e.x - d.player.x);
-      pTr.lungeY = Math.sign(e.y - d.player.y);
-      if (pTr.lungeX < 0) pTr.flip = true;
-      else if (pTr.lungeX > 0) pTr.flip = false;
-      pTr.lungeUntil = now + 165;
+      if (gDist <= 1) {
+        pTr.lungeX = Math.sign(e.x - d.player.x);
+        pTr.lungeY = Math.sign(e.y - d.player.y);
+        pTr.lungeUntil = now + 165;
+      }
+      if (e.x < d.player.x) pTr.flip = true;
+      else if (e.x > d.player.x) pTr.flip = false;
       spawnAttackFx(e.x, e.y, job, now);
     });
     if (!inSight(e.x, e.y)) return;
@@ -539,18 +577,55 @@ function drawFrame(now) {
       y: tr.ry,
       draw: () => drawAnimatedActor(
         tr, isBossFloor ? 'bosses' : 'mobs', spIdx, e.icon || '👾',
-        isBossFloor ? 1.35 : 1.0, flying, isBossFloor, e.hp / (e.maxHp || e.hp || 1), false
+        isBossFloor ? 1.35 : 1.0, flying, isBossFloor, e.hp / (e.maxHp || e.hp || 1), false, gDist <= atkRange
       )
     });
   });
 
   actors.push({
     y: pTr.ry,
-    draw: () => drawAnimatedActor(pTr, 'hero', HERO_COL[job] ?? 0, '⚔️', 1.06, false, false, null, true)
+    draw: () => drawAnimatedActor(pTr, 'hero', HERO_COL[job] ?? 0, '⚔️', 1.06, false, false, null, true, false)
   });
   actors.sort((a, b) => a.y - b.y).forEach((a) => a.draw());
 
-  // 4. 揮砍劍氣／光電箭束／元素爆炸粒子
+  // 4. 繪製飛行弓箭與奧術魔彈軌跡
+  for (let i = projectiles.length - 1; i >= 0; i--) {
+    const pr = projectiles[i];
+    const t = (now - pr.start) / pr.dur;
+    if (t >= 1) { projectiles.splice(i, 1); continue; }
+    const curX = (pr.sx + (pr.tx - pr.sx) * t - camX + 0.5) * tile;
+    const curY = (pr.sy + (pr.ty - pr.sy) * t - camY + 0.45) * tile;
+    const ang = Math.atan2(pr.ty - pr.sy, pr.tx - pr.sx);
+
+    ctx.save();
+    ctx.translate(curX, curY);
+    ctx.rotate(ang);
+    if (pr.style === 'arrow') {
+      ctx.strokeStyle = '#50e0e1';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(-16, 0);
+      ctx.lineTo(10, 0);
+      ctx.stroke();
+      ctx.fillStyle = '#ffc857';
+      ctx.beginPath();
+      ctx.moveTo(14, 0); ctx.lineTo(4, -6); ctx.lineTo(4, 6);
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      const grad = ctx.createRadialGradient(0, 0, 2, 0, 0, 14);
+      grad.addColorStop(0, '#ffffff');
+      grad.addColorStop(0.45, '#ff7bb0');
+      grad.addColorStop(1, 'rgba(192, 132, 252, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(0, 0, 14, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // 5. 命中爆裂特效
   for (let i = fxList.length - 1; i >= 0; i--) {
     const fx = fxList[i];
     const t = (now - fx.start) / fx.dur;
