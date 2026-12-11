@@ -1,4 +1,4 @@
-// src/pixelSprites.js — 32×32 純像素美術生成引擎（27款職業 + 25款理科怪 + 5區像素迷宮地磚 + 寶箱與戰利品）
+// src/pixelSprites.js — 32×32 純像素美術生成引擎（27款職業 + 25款理科怪 + 5區像素迷宮地磚 + 三階藥水與寶箱戰利品）
 import { MOBS, ZONES, RARITY_TIERS } from './gameData.js';
 
 const cellCache = new Map();
@@ -9,7 +9,6 @@ const propCanvasCache = new Map();
 
 export const HERO_COL = { WARRIOR: 0, RANGER: 1, MAGE: 2 };
 
-// ==================== 三大職業 × 9 款角色模樣定義（完整保留 27 款） ====================
 export const HERO_SKINS = {
   WARRIOR: [
     { id: 0, zh: 'Ⅰ・經典齒輪劍士', en: 'Classic Gear Knight', classic: true },
@@ -46,7 +45,6 @@ export const HERO_SKINS = {
   ]
 };
 
-// ==================== 色彩輔助與 3x 放大器 ====================
 export function shadeHex(hex, factor) {
   const clean = String(hex || '#888888').replace('#', '');
   const n = parseInt(clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean, 16) || 0;
@@ -63,7 +61,6 @@ function upscale32To96(tiny) {
   octx.imageSmoothingEnabled = false;
   octx.drawImage(tiny, 0, 0, 32, 32, 0, 0, 96, 96);
 
-  // 自動計算像素邊界，讓陰影與腳底血條精準對齊
   const data = octx.getImageData(0, 0, 96, 96).data;
   let minX = 96, minY = 96, maxX = 0, maxY = 0, found = false;
   for (let y = 0; y < 96; y += 3) {
@@ -81,7 +78,6 @@ function upscale32To96(tiny) {
   return { canvas: out, bx: minX, by: minY, bw: Math.max(12, maxX - minX + 1), bh: Math.max(12, maxY - minY + 1) };
 }
 
-// ==================== 1. 英雄 27 款像素造型生成 ====================
 function buildProceduralHeroSprite(cfg) {
   const tiny = document.createElement('canvas');
   tiny.width = 32; tiny.height = 32;
@@ -217,7 +213,6 @@ function buildProceduralHeroSprite(cfg) {
   return upscale32To96(tiny);
 }
 
-// ==================== 2. 全新 25 款理科小怪像素生成引擎 ====================
 function buildProceduralMobSprite(mob) {
   const tiny = document.createElement('canvas');
   tiny.width = 32; tiny.height = 32;
@@ -234,21 +229,16 @@ function buildProceduralMobSprite(mob) {
 
   switch (mob.shape) {
     case 'slime': {
-      // 齒輪／水銀史萊姆（頭頂嵌有小齒輪或導電天線）
       px(13, 6, 6, 5, OL); px(14, 7, 4, 4, acc); px(15, 5, 2, 2, acc);
-      px(6, 13, 20, 15, OL);
-      px(8, 11, 16, 16, OL);
-      px(8, 13, 16, 13, body);
-      px(7, 16, 18, 10, body);
-      px(7, 23, 18, 3, sh);
-      px(10, 14, 5, 2, hi);
+      px(6, 13, 20, 15, OL); px(8, 11, 16, 16, OL);
+      px(8, 13, 16, 13, body); px(7, 16, 18, 10, body);
+      px(7, 23, 18, 3, sh); px(10, 14, 5, 2, hi);
       px(10, 19, 3, 3, OL); px(19, 19, 3, 3, OL);
       px(11, 19, 2, 2, eye); px(19, 19, 2, 2, eye);
       px(11, 19, 1, 1, '#ffffff'); px(19, 19, 1, 1, '#ffffff');
       break;
     }
     case 'spring': {
-      // 螺旋彈簧怪（金屬彈簧圈 + 頂部發光感應頭）
       px(9, 5, 14, 8, OL); px(10, 6, 12, 6, acc);
       px(11, 8, 3, 3, OL); px(18, 8, 3, 3, OL);
       px(12, 8, 2, 2, eye); px(18, 8, 2, 2, eye);
@@ -260,19 +250,17 @@ function buildProceduralMobSprite(mob) {
       break;
     }
     case 'scorpion': {
-      // 游標卡尺蠍／石蕊變色蜥（雙鉗 + 高舉刻度毒尾）
       px(18, 4, 8, 4, OL); px(19, 5, 6, 2, acc);
       px(22, 7, 4, 9, OL); px(23, 8, 2, 7, body);
       px(8, 15, 15, 10, OL); px(9, 16, 13, 8, body);
-      px(10, 17, 11, 2, acc); // 刻度條紋
-      px(3, 13, 6, 6, OL); px(4, 14, 4, 4, acc); // 左巨鉗
-      px(3, 21, 6, 5, OL); px(4, 22, 4, 3, acc2); // 右巨鉗
+      px(10, 17, 11, 2, acc);
+      px(3, 13, 6, 6, OL); px(4, 14, 4, 4, acc);
+      px(3, 21, 6, 5, OL); px(4, 22, 4, 3, acc2);
       px(10, 19, 2, 2, eye); px(14, 19, 2, 2, eye);
       px(9, 25, 2, 4, OL); px(14, 25, 2, 4, OL); px(19, 25, 2, 4, OL);
       break;
     }
     case 'bat': {
-      // 音叉蝙蝠／滴定蝠／乾冰石像鬼（雙翼展開 + 頭頂U型音叉角）
       px(11, 4, 2, 6, acc); px(19, 4, 2, 6, acc); px(11, 9, 10, 2, acc);
       px(2, 11, 9, 11, OL); px(21, 11, 9, 11, OL);
       px(3, 12, 7, 8, sh); px(22, 12, 7, 8, sh);
@@ -283,38 +271,30 @@ function buildProceduralMobSprite(mob) {
       break;
     }
     case 'beetle': {
-      // 砝碼鐵甲蟲（厚重金屬圓頂 + 頂部砝碼提把）
       px(12, 4, 8, 5, OL); px(13, 5, 6, 3, acc); px(14, 6, 4, 2, OL);
-      px(6, 10, 20, 16, OL);
-      px(7, 11, 18, 14, body);
-      px(9, 12, 14, 3, hi);
-      px(15, 11, 2, 13, OL); // 甲殼中縫
+      px(6, 10, 20, 16, OL); px(7, 11, 18, 14, body);
+      px(9, 12, 14, 3, hi); px(15, 11, 2, 13, OL);
       px(9, 20, 3, 3, eye); px(20, 20, 3, 3, eye);
       px(4, 16, 3, 3, OL); px(25, 16, 3, 3, OL);
       px(5, 24, 3, 4, OL); px(24, 24, 3, 4, OL);
       break;
     }
     case 'flaskGhost': {
-      // 萊頓瓶電靈／燒杯強酸果凍（透明玻璃瓶身 + 內部沸騰液體）
       px(11, 4, 10, 4, OL); px(12, 5, 8, 2, '#e2e8f0');
-      px(13, 2, 6, 3, acc); // 瓶塞或電極棒
-      px(7, 8, 18, 20, OL);
-      px(8, 9, 16, 18, '#cbd5e1'); // 玻璃外框
-      px(9, 10, 14, 6, '#1e293b');  // 上半部空腔
-      px(9, 15, 14, 11, body);      // 下半部化學溶液
-      px(11, 13, 2, 2, acc); px(18, 12, 3, 3, acc); // 氣泡
+      px(13, 2, 6, 3, acc);
+      px(7, 8, 18, 20, OL); px(8, 9, 16, 18, '#cbd5e1');
+      px(9, 10, 14, 6, '#1e293b'); px(9, 15, 14, 11, body);
+      px(11, 13, 2, 2, acc); px(18, 12, 3, 3, acc);
       px(11, 18, 3, 3, OL); px(18, 18, 3, 3, OL);
       px(11, 18, 2, 2, eye); px(19, 18, 2, 2, eye);
       break;
     }
     case 'golem': {
-      // 磁鐵魔偶／熱電偶／中子星重甲衛（雙極配色紅藍巨臂）
       px(9, 5, 14, 9, OL); px(10, 6, 12, 7, body);
       px(11, 9, 10, 2, '#0f172a');
       px(12, 9, 3, 2, eye); px(17, 9, 3, 2, eye);
       px(7, 13, 18, 12, OL); px(8, 14, 16, 10, body);
-      px(13, 16, 6, 6, acc); // 胸口反應核心
-      // 左紅極臂、右藍極臂
+      px(13, 16, 6, 6, acc);
       px(3, 13, 5, 11, OL); px(4, 14, 3, 9, acc);
       px(24, 13, 5, 11, OL); px(25, 14, 3, 9, acc2);
       px(9, 25, 5, 5, OL); px(18, 25, 5, 5, OL);
@@ -322,27 +302,22 @@ function buildProceduralMobSprite(mob) {
       break;
     }
     case 'jelly': {
-      // 電容水母／液態氮冰靈（半圓電容傘蓋 + 4條放電觸鬚）
-      px(7, 5, 18, 13, OL);
-      px(8, 6, 16, 11, body);
-      px(10, 7, 12, 3, hi);
-      px(8, 14, 16, 2, acc);
+      px(7, 5, 18, 13, OL); px(8, 6, 16, 11, body);
+      px(10, 7, 12, 3, hi); px(8, 14, 16, 2, acc);
       px(11, 11, 2, 3, eye); px(19, 11, 2, 3, eye);
       px(9, 18, 2, 10, acc); px(13, 18, 2, 11, body);
       px(17, 18, 2, 11, body); px(21, 18, 2, 9, acc);
       break;
     }
     case 'prism': {
-      // 三棱鏡浮游體／夸克球（幾何晶體 + 彩虹光束環繞 + 中央魔眼）
       px(14, 3, 4, 4, OL); px(11, 7, 10, 5, OL); px(8, 12, 16, 8, OL); px(6, 20, 20, 6, OL);
       px(15, 4, 2, 3, hi); px(12, 8, 8, 4, body); px(9, 12, 14, 8, body); px(7, 20, 18, 5, sh);
-      px(4, 14, 4, 2, acc); px(24, 13, 5, 2, acc2); px(24, 16, 5, 2, '#fde047'); // 色散光束
+      px(4, 14, 4, 2, acc); px(24, 13, 5, 2, acc2); px(24, 16, 5, 2, '#fde047');
       px(13, 14, 6, 6, OL); px(14, 15, 4, 4, '#ffffff'); px(15, 16, 2, 2, eye);
       break;
     }
     case 'mushroom': {
-      // 試管毒菇（斑點大菌傘 + 斜插玻璃試管）
-      px(20, 3, 6, 9, OL); px(21, 4, 4, 7, '#bae6fd'); px(21, 7, 4, 4, acc); // 斜插試管
+      px(20, 3, 6, 9, OL); px(21, 4, 4, 7, '#bae6fd'); px(21, 7, 4, 4, acc);
       px(5, 8, 22, 11, OL); px(6, 9, 20, 9, body);
       px(9, 11, 4, 3, acc); px(18, 10, 4, 4, acc); px(14, 14, 3, 2, hi);
       px(10, 19, 12, 10, OL); px(11, 19, 10, 9, '#fef3c7');
@@ -351,38 +326,33 @@ function buildProceduralMobSprite(mob) {
       break;
     }
     case 'turtle': {
-      // 結晶鹽甲獸／坩堝熔岩龜（厚重晶體／熔岩背甲）
       px(7, 9, 18, 14, OL); px(8, 10, 16, 12, body);
-      px(11, 7, 4, 4, acc); px(17, 6, 4, 5, acc); // 背部結晶／火柱
+      px(11, 7, 4, 4, acc); px(17, 6, 4, 5, acc);
       px(9, 19, 14, 3, acc);
-      px(3, 16, 6, 7, OL); px(4, 17, 4, 5, sh);
-      px(4, 18, 2, 2, eye);
+      px(3, 16, 6, 7, OL); px(4, 17, 4, 5, sh); px(4, 18, 2, 2, eye);
       px(8, 23, 4, 5, OL); px(20, 23, 4, 5, OL);
       px(9, 24, 2, 3, sh); px(21, 24, 2, 3, sh);
       break;
     }
     case 'flame': {
-      // 本生燈火精／反物質暗影（外焰 + 內藍焰核心）
       px(14, 3, 4, 5, body); px(11, 7, 10, 6, body);
       px(7, 11, 18, 14, OL); px(8, 11, 16, 13, body);
-      px(11, 14, 10, 9, acc); // 內焰核心
+      px(11, 14, 10, 9, acc);
       px(11, 17, 3, 3, OL); px(18, 17, 3, 3, OL);
       px(12, 17, 2, 2, eye); px(18, 17, 2, 2, eye);
-      px(11, 25, 10, 4, '#475569'); // 本生燈底座
+      px(11, 25, 10, 4, '#475569');
       break;
     }
     case 'cat': {
-      // 薛丁格黑貓（雙耳 + 雙色異瞳 + 閃爍量子尾）
       px(8, 5, 5, 6, OL); px(19, 5, 5, 6, OL);
       px(9, 6, 3, 4, acc); px(20, 6, 3, 4, acc);
       px(8, 9, 16, 11, OL); px(9, 10, 14, 9, body);
-      px(11, 13, 3, 3, eye); px(18, 13, 3, 3, acc); // 量子異色瞳！
+      px(11, 13, 3, 3, eye); px(18, 13, 3, 3, acc);
       px(10, 20, 12, 9, OL); px(11, 20, 10, 8, body);
-      px(22, 16, 5, 9, OL); px(23, 17, 3, 7, acc); // 量子尾巴
+      px(22, 16, 5, 9, OL); px(23, 17, 3, 7, acc);
       break;
     }
     default: {
-      // 量子阿米巴（半透明細胞膜 + 發光原子核）
       px(6, 7, 19, 19, OL); px(4, 12, 24, 11, OL);
       px(7, 8, 17, 17, body); px(5, 13, 22, 9, body);
       px(12, 12, 8, 8, acc); px(14, 14, 4, 4, eye);
@@ -401,7 +371,6 @@ export function getMobPixelSprite(mobId) {
   return sp;
 }
 
-// ==================== 3. 五大主題迷宮 32×32 像素地磚與立體牆體 ====================
 export function getZoneTileCanvas(zoneIdx = 0, variant = 0, isWall = false) {
   const key = `${zoneIdx}:${variant}:${isWall ? 1 : 0}`;
   if (tileCanvasCache.has(key)) return tileCanvasCache.get(key);
@@ -415,52 +384,40 @@ export function getZoneTileCanvas(zoneIdx = 0, variant = 0, isWall = false) {
   if (isWall) {
     const [wDark, wMid, wHi] = z.wallCols || ['#0b1926', '#16324a', '#2b5370'];
     px(0, 0, 32, 32, wDark);
-    // 上層立體磚塊紋理
     px(1, 1, 14, 9, wMid); px(17, 1, 14, 9, wMid);
     px(0, 12, 8, 9, wMid); px(10, 12, 14, 9, wMid); px(26, 12, 6, 9, wMid);
     px(1, 1, 14, 2, wHi);  px(17, 1, 14, 2, wHi);
     px(10, 12, 14, 2, wHi);
-    // 底部牆腳立體陰影面
     px(0, 22, 32, 10, shadeHex(wDark, 0.75));
     px(0, 22, 32, 2, wHi);
-    if (variant === 1) {
-      // 牆上發光理科管線／符文點綴
-      px(14, 14, 4, 4, z.colors[2]);
-    }
+    if (variant === 1) px(14, 14, 4, 4, z.colors[2]);
   } else {
     const [cBase, cSub, cAcc] = z.colors;
     px(0, 0, 32, 32, cBase);
-    // 像素石磚縫隙邊框
     px(0, 0, 32, 1, shadeHex(cBase, 0.72));
     px(0, 0, 1, 32, shadeHex(cBase, 0.72));
     px(1, 1, 30, 1, shadeHex(cBase, 1.18));
     px(2, 2, 13, 13, cSub);
     px(17, 17, 13, 13, cSub);
 
-    // 各區專屬像素細節裝飾
     if (zoneIdx === 0) {
-      // 力學實驗室：四角鉚釘 + 偶爾散落小銅齒輪
       px(3, 3, 2, 2, shadeHex(cBase, 1.45)); px(27, 3, 2, 2, shadeHex(cBase, 1.45));
       px(3, 27, 2, 2, shadeHex(cBase, 1.45)); px(27, 27, 2, 2, shadeHex(cBase, 1.45));
       if (variant === 2) { px(13, 13, 6, 6, '#b45309'); px(15, 15, 2, 2, cBase); }
     } else if (zoneIdx === 1) {
-      // 光電迴廊：印刷電路板導線紋路
       if (variant >= 1) {
         px(6, 15, 20, 2, shadeHex(cSub, 1.35));
         if (variant === 2) { px(15, 6, 2, 20, cAcc); px(14, 14, 4, 4, '#fde047'); }
       }
     } else if (zoneIdx === 2) {
-      // 酸鹼水道：裂紋石磚 + 冒泡螢光酸液窪
       px(8, 9, 5, 1, shadeHex(cBase, 0.6)); px(12, 10, 1, 4, shadeHex(cBase, 0.6));
       if (variant === 2) { px(10, 11, 10, 8, '#4d7c0f'); px(12, 12, 6, 5, cAcc); px(14, 13, 2, 2, '#ecfccb'); }
     } else if (zoneIdx === 3) {
-      // 冰火反應爐：黑曜石火紋／冰晶裂隙
-      if (variant === 1) { px(7, 20, 16, 2, '#38bdf8'); }
+      if (variant === 1) px(7, 20, 16, 2, '#38bdf8');
       if (variant === 2) { px(9, 10, 12, 3, '#ea580c'); px(11, 11, 8, 1, '#fde047'); }
     } else {
-      // 量子聖殿：星塵幾何符文格
       if (variant >= 1) { px(15, 4, 2, 24, shadeHex(cSub, 1.3)); px(4, 15, 24, 2, shadeHex(cSub, 1.3)); }
-      if (variant === 2) { px(14, 14, 4, 4, cAcc); }
+      if (variant === 2) px(14, 14, 4, 4, cAcc);
     }
   }
 
@@ -468,7 +425,6 @@ export function getZoneTileCanvas(zoneIdx = 0, variant = 0, isWall = false) {
   return cv;
 }
 
-// ==================== 4. 像素寶箱（關／開）與地面戰利品像素圖示 ====================
 export function getChestPixelSprite(tier = 'wood', opened = false) {
   const key = `chest:${tier}:${opened ? 1 : 0}`;
   if (propCanvasCache.has(key)) return propCanvasCache.get(key);
@@ -485,16 +441,15 @@ export function getChestPixelSprite(tier = 'wood', opened = false) {
 
   if (!opened) {
     px(4, 9, 24, 19, OL);
-    px(5, 10, 22, 7, hi);      // 上箱蓋
-    px(5, 18, 22, 9, main);    // 下箱身
-    px(5, 16, 22, 2, OL);      // 蓋縫
-    px(7, 10, 3, 17, trim); px(22, 10, 3, 17, trim); // 金屬包邊
-    px(13, 14, 6, 6, OL); px(14, 15, 4, 4, '#fde047'); // 中央鎖扣
+    px(5, 10, 22, 7, hi);
+    px(5, 18, 22, 9, main);
+    px(5, 16, 22, 2, OL);
+    px(7, 10, 3, 17, trim); px(22, 10, 3, 17, trim);
+    px(13, 14, 6, 6, OL); px(14, 15, 4, 4, '#fde047');
   } else {
-    // 掀開的箱蓋 + 內部閃耀寶光
     px(4, 4, 24, 9, OL); px(5, 5, 22, 7, shadeHex(main, 0.7));
     px(4, 14, 24, 14, OL);
-    px(5, 14, 22, 4, '#fef08a'); // 寶箱內發光殘影
+    px(5, 14, 22, 4, '#fef08a');
     px(5, 18, 22, 9, main);
     px(7, 18, 3, 9, trim); px(22, 18, 3, 9, trim);
   }
@@ -515,23 +470,38 @@ export function getLootPixelSprite(kind = 'gold', rarity = 'white', slot = 'weap
   const rCol = RARITY_TIERS[rarity]?.color || '#e2e8f0';
 
   if (kind === 'gold') {
-    // 閃耀像素金幣袋＋散落金幣
     px(9, 10, 14, 16, OL);
     px(10, 12, 12, 13, '#d97706');
     px(11, 13, 8, 10, '#fbbf24');
     px(12, 8, 8, 4, '#b45309');
-    px(11, 11, 10, 2, '#ef4444'); // 紅繩束口
+    px(11, 11, 10, 2, '#ef4444');
     px(14, 16, 4, 5, '#fef08a');
     px(21, 22, 6, 4, OL); px(22, 23, 4, 2, '#fde047');
-  } else if (kind === 'hp' || kind === 'mp') {
-    // 像素實驗燒瓶藥水
-    const liq = kind === 'hp' ? '#ef4444' : '#3b82f6';
-    const liqHi = kind === 'hp' ? '#fca5a5' : '#93c5fd';
-    px(12, 6, 8, 5, OL); px(13, 7, 6, 3, '#d97706');
-    px(8, 11, 16, 16, OL); px(9, 12, 14, 14, '#e2e8f0');
-    px(10, 16, 12, 9, liq); px(11, 17, 4, 3, liqHi);
+  } else if (String(kind).startsWith('hp') || String(kind).startsWith('mp')) {
+    const isHp = String(kind).startsWith('hp');
+    const isHigh = String(kind).endsWith('_high');
+    const isMid  = String(kind).endsWith('_mid');
+    const liq = isHp ? (isHigh ? '#f43f5e' : '#ef4444') : (isHigh ? '#818cf8' : '#3b82f6');
+    const liqHi = isHp ? '#fda4af' : '#bae6fd';
+
+    if (isHigh) {
+      // 高級聖水：金邊菱晶聖瓶
+      px(11, 4, 10, 5, OL); px(12, 5, 8, 3, '#fbbf24');
+      px(6, 9, 20, 19, OL); px(7, 10, 18, 17, '#fbbf24');
+      px(9, 12, 14, 13, liq); px(11, 13, 5, 4, '#ffffff');
+    } else if (isMid) {
+      // 中級藥水：寬底實驗錐形燒瓶
+      px(12, 5, 8, 6, OL); px(13, 6, 6, 4, '#d97706');
+      px(10, 11, 12, 5, OL); px(7, 16, 18, 11, OL);
+      px(11, 11, 10, 5, '#e2e8f0'); px(8, 16, 16, 10, '#e2e8f0');
+      px(9, 18, 14, 7, liq); px(11, 19, 4, 3, liqHi);
+    } else {
+      // 初級藥水：輕便試管小瓶
+      px(12, 6, 8, 5, OL); px(13, 7, 6, 3, '#b45309');
+      px(10, 11, 12, 16, OL); px(11, 12, 10, 14, '#e2e8f0');
+      px(12, 17, 8, 8, liq); px(13, 18, 3, 2, liqHi);
+    }
   } else {
-    // 地面裝備像素圖示（依稀有度發色！）
     if (slot === 'weapon') {
       px(19, 6, 6, 6, OL); px(15, 10, 6, 6, OL); px(11, 14, 6, 6, OL);
       px(20, 7, 4, 4, rCol); px(16, 11, 4, 4, rCol); px(12, 15, 4, 4, rCol);
@@ -541,7 +511,6 @@ export function getLootPixelSprite(kind = 'gold', rarity = 'white', slot = 'weap
       px(7, 8, 18, 18, OL); px(8, 9, 16, 16, rCol);
       px(10, 10, 12, 4, '#ffffff'); px(14, 10, 4, 14, shadeHex(rCol, 0.7));
     } else {
-      // 能量指環
       px(12, 6, 8, 6, OL); px(13, 7, 6, 4, rCol); px(14, 8, 2, 2, '#ffffff');
       px(8, 11, 16, 15, OL); px(9, 12, 14, 13, '#fbbf24'); px(12, 15, 8, 7, OL);
     }
@@ -552,7 +521,6 @@ export function getLootPixelSprite(kind = 'gold', rarity = 'white', slot = 'weap
   return res;
 }
 
-// ==================== 5. 外部圖片清理與英雄造型渲染匯出 ====================
 function colorDist(r1, g1, b1, r2, g2, b2) {
   const dr = r1 - r2, dg = g1 - g2, db = b1 - b2;
   return Math.sqrt(dr * dr + dg * dg + db * db);
@@ -695,8 +663,8 @@ export function getHeroSkinDataUrl(job, skinIdx, assets) {
   cv.width = 96; cv.height = 96;
   const ctx = cv.getContext('2d');
   ctx.imageSmoothingEnabled = false;
-  const scale = Math.min(86 / sp.bw, 86 / sp.bh);
+  const scale = Math.min(84 / sp.bw, 84 / sp.bh);
   const dw = sp.bw * scale, dh = sp.bh * scale;
-  ctx.drawImage(sp.canvas, sp.bx, sp.by, sp.bw, sp.bh, (96 - dw) / 2, 92 - dh, dw, dh);
+  ctx.drawImage(sp.canvas, sp.bx, sp.by, sp.bw, sp.bh, (96 - dw) / 2, (96 - dh) / 2, dw, dh);
   return cv.toDataURL('image/png');
 }
