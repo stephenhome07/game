@@ -1,5 +1,8 @@
-// src/app.js — 支援像素頭像上傳 + 教師重置頭像 + 角色重練 + demo/demo1/demo2 + 1~3格距離普攻 + HP/MP配點
-import { attachVisualEngine, renderDungeonAnimated, spawnProjectileFx } from './visualEngine.js';
+// src/app.js — 完整版（戰士1格100% / 弓手3格60% / 法師2格90%扣MP或0MP近攻 + 每職9款模樣 + 像素頭像 + 永久留言）
+import {
+  attachVisualEngine, renderDungeonAnimated, spawnProjectileFx,
+  HERO_SKINS, getHeroSkinDataUrl
+} from './visualEngine.js';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -23,11 +26,10 @@ const CHEM_CONFIG = {
 const DEFAULT_RTDB_URL = 'https://hoyu-rpg-hub-default-rtdb.asia-southeast1.firebasedatabase.app/';
 const ADMIN_DEFAULT = 'hoyu_sci_admin_2026';
 
-// 內建 3 個職業測試號（demo=戰士, demo1=弓手, demo2=法師）
 const DEMO_PRESETS = {
-  demo: { name: '示範戰士 (Demo)', job: 'WARRIOR', level: 25 },
-  demo1: { name: '示範弓手 (Demo1)', job: 'RANGER', level: 25 },
-  demo2: { name: '示範法師 (Demo2)', job: 'MAGE', level: 25 }
+  demo: { name: '示範戰士 (Demo)', job: 'WARRIOR', level: 25, skin: 1 },
+  demo1: { name: '示範弓手 (Demo1)', job: 'RANGER', level: 25, skin: 2 },
+  demo2: { name: '示範法師 (Demo2)', job: 'MAGE', level: 25, skin: 1 }
 };
 
 const I18N = {
@@ -76,7 +78,6 @@ const JOBS = {
   MAGE: { zh: '元素法師', en: 'Elemental Alchemist', icon: '⚗️', stats: { hp: 84, mp: 60, str: 6, vit: 8, agi: 9, int: 17, spr: 15, luk: 10 } }
 };
 
-// 每點配點的成長量（HP +12，MP +4，其餘主屬性 +1）
 const STAT_GAIN = { hp: 12, mp: 4, str: 1, vit: 1, agi: 1, int: 1, spr: 1, luk: 1 };
 const STAT_META = [
   ['hp', 'HP 生命 (+12)'], ['mp', 'MP 魔力 (+4)'],
@@ -120,7 +121,7 @@ const SKILL_UNLOCK_LV = { 1: 1, 2: 6, 3: 12, 4: 20, 5: 28, 6: 40, 7: 55 };
 const TALENTS = {
   WARRIOR: [['A1', '剛體重裝流', '護盾值 +20%'], ['A2', '受擊反傷', '減傷 +8%'], ['A3', '分擔衝擊', '最大 HP +12%'], ['B1', '動能狂戰流', '物攻 +12%'], ['B2', '擊殺回復', '擊殺回 8% HP'], ['B3', '爆擊穿甲', '爆擊率 +6%']],
   RANGER: [['A1', '電磁控場流', '技能增傷 +12%'], ['A2', '異常增幅', '雙防 +10%'], ['A3', '閃避校準', '閃避率 +5%'], ['B1', '光學神狙流', '物攻 +12%'], ['B2', '距離增傷', '遠距額外 +8%/格'], ['B3', '色散爆擊', '爆擊率 +6%']],
-  MAGE: [['A1', '化學平衡流', '治療量 +25%'], ['A2', '溢額護盾', '最大 HP +12%'], ['A3', '回魔催化', '每回回魔 +3'], ['B1', '熵增毀滅流', '魔攻 +15%'], ['B2', '二次元素', '爆擊率 +6%'], ['B3', '容錯護航', '答錯保留傷害 +10%']]
+  MAGE: [['A1', '化學平衡流', '治療量 +25%'], ['A2', '溢額護盾', '最大 HP +12%'], ['A3', '回魔催化', '每回回魔 +2'], ['B1', '熵增毀滅流', '魔攻 +15%'], ['B2', '二次元素', '爆擊率 +6%'], ['B3', '容錯護航', '答錯保留傷害 +10%']]
 };
 
 const ITEMS = {
@@ -202,6 +203,9 @@ const state = {
   dungeon: null,
   pending: null,
   quizTimer: null,
+  creationJob: 'WARRIOR',
+  creationSkin: 0,
+  mageAtkMode: 'magic',
   avatarDraftSource: null,
   avatarFilterMode: 'pixel28',
   chat: loadInitialLocalChat(),
@@ -214,6 +218,7 @@ const state = {
 function preloadAssets() {
   Object.entries(ASSET_PATHS).forEach(([k, src]) => {
     const im = new Image();
+    im.onload = () => { if (state.player && state.view === 'town') renderAll(); };
     im.src = src;
     state.assets[k] = im;
   });
@@ -275,7 +280,7 @@ function nextExp(level) { return Math.floor(40 * Math.pow(level, 1.55) + 30 * le
 
 function defaultRpg() {
   return {
-    job: null, avatar: null, avatarBanned: false,
+    job: null, skin: 0, avatar: null, avatarBanned: false,
     prestige: 0, level: 1, exp: 0,
     unspentStatPoints: 0, unspentTalentPoints: 0,
     maxUnlockedFloor: 1, highestClearedFloor: 0,
@@ -294,6 +299,7 @@ function buildDemoAccount(demoKey) {
   const preset = DEMO_PRESETS[demoKey];
   const rpg = defaultRpg();
   rpg.job = preset.job;
+  rpg.skin = preset.skin || 0;
   rpg.level = preset.level;
   rpg.baseStats = { ...JOBS[preset.job].stats };
   rpg.unspentStatPoints = (preset.level - 1) * 2;
@@ -336,6 +342,7 @@ function ensurePlayerShape(raw, sid) {
   base.rpg = {
     ...defRpg,
     ...(raw?.rpg || {}),
+    skin: Number(raw?.rpg?.skin) || 0,
     baseStats: { ...defRpg.baseStats, ...(raw?.rpg?.baseStats || {}) },
     talents: { ...defRpg.talents, ...(raw?.rpg?.talents || {}) },
     equipment: { ...defRpg.equipment, ...(raw?.rpg?.equipment || {}) },
@@ -351,8 +358,9 @@ function ensurePlayerShape(raw, sid) {
   return base;
 }
 
+// 戰士 100% 力量基準 ｜ 弓手 = 同力量戰士的 60% ｜ 法師魔攻 = 同數值戰士的 90%（近攻按自身 STR）
 function stats() {
-  if (!state.player?.rpg) return { hp: 100, mp: 30, maxHp: 100, maxMp: 30, phyAtk: 20, magAtk: 20, phyDef: 10, magDef: 10, crit: 0.05, dodge: 0.03 };
+  if (!state.player?.rpg) return { hp: 100, mp: 30, str: 10, int: 10, maxHp: 100, maxMp: 30, phyAtk: 20, magAtk: 20, phyDef: 10, magDef: 10, crit: 0.05, dodge: 0.03 };
   const p = state.player.rpg;
   const b = p.baseStats;
   const prestigeMult = 1 + (p.prestige || 0) * 0.1;
@@ -369,14 +377,29 @@ function stats() {
 
   const maxHp = Math.round((b.hp + (p.level - 1) * 6 + aHp) * prestigeMult * (1 + (t.A3 && p.job === 'WARRIOR' ? t.A3 * 0.12 : 0) + (t.A2 && p.job === 'MAGE' ? t.A2 * 0.12 : 0)));
   const maxMp = Math.round((b.mp + (p.level - 1) * 2.5 + aMp) * prestigeMult);
-  const phyAtk = Math.round((b.str * 2.2 + 8 + wAtk) * prestigeMult * (1 + ((p.job !== 'MAGE' && t.B1) ? t.B1 * 0.12 : 0)));
-  const magAtk = Math.round((b.int * 2.4 + 8 + wAtk) * prestigeMult * (1 + ((p.job === 'MAGE' && t.B1) ? t.B1 * 0.15 : 0)));
+
+  const rawStrFormula = b.str * 2.2 + 8 + wAtk;
+  const rawIntFormula = b.int * 2.2 + 8 + wAtk;
+
+  const jobPhyRatio = p.job === 'RANGER' ? 0.60 : 1.00;
+  const phyTalentMult = 1 + ((p.job !== 'MAGE' && t.B1) ? t.B1 * 0.12 : 0);
+  const phyAtk = Math.max(1, Math.round(rawStrFormula * jobPhyRatio * prestigeMult * phyTalentMult));
+
+  const magTalentMult = 1 + ((p.job === 'MAGE' && t.B1) ? t.B1 * 0.15 : 0);
+  const magAtk = Math.max(1, Math.round(rawIntFormula * 0.90 * prestigeMult * magTalentMult));
+
   const phyDef = Math.round((b.vit * 1.8 + aDef) * prestigeMult);
   const magDef = Math.round((b.spr * 1.8 + aDef) * prestigeMult);
   const crit = Math.min(0.55, 0.05 + b.luk * 0.004 + ((t.B3 && p.job === 'WARRIOR') || (t.B3 && p.job === 'RANGER') || (t.B2 && p.job === 'MAGE') ? 0.06 : 0));
   const dodge = Math.min(0.45, b.agi * 0.0035 + (p.job === 'RANGER' && t.A3 ? t.A3 * 0.05 : 0));
 
   return { ...b, maxHp, maxMp, phyAtk, magAtk, phyDef, magDef, crit, dodge };
+}
+
+// 法師魔彈普攻扣 MP：INT 魔力的 5%，最少扣 1 MP
+function getMageBasicMpCost() {
+  const intVal = state.player?.rpg?.baseStats?.int || 10;
+  return Math.max(1, Math.round(intVal * 0.05));
 }
 
 function applyStatPoint(k) {
@@ -404,9 +427,13 @@ function equipSummary(item) {
   return `${item.name}${item.enhanceLv ? ` +${item.enhanceLv}` : ''} (${parts.join(' / ')})`;
 }
 
-function renderAvatarHtml(avatarData, jobCode, cls = 'mini-avatar') {
+function renderAvatarHtml(avatarData, jobCode, skinIdx = 0, cls = 'mini-avatar') {
   if (avatarData && String(avatarData).startsWith('data:image/')) {
     return `<img class="${cls}" src="${avatarData}" alt="avatar" />`;
+  }
+  if (jobCode && HERO_SKINS[jobCode]) {
+    const src = getHeroSkinDataUrl(jobCode, skinIdx || 0, state.assets);
+    return `<img class="${cls}" src="${src}" alt="skin" />`;
   }
   const icon = (jobCode && JOBS[jobCode]?.icon) || '⚗️';
   return `<span class="${cls}">${icon}</span>`;
@@ -455,7 +482,7 @@ async function cloudSave() {
     if (state.firebase.rtdb && state.firebase.rtdbRef && state.firebase.rtdbSet) {
       await state.firebase.rtdbSet(state.firebase.rtdbRef(state.firebase.rtdb, `leaderboard/${p.studentId}`), {
         sid: p.studentId, name: p.name || p.studentId, class: p.class || '',
-        job: p.rpg.job || 'NOVICE', level: p.rpg.level || 1,
+        job: p.rpg.job || 'NOVICE', skin: p.rpg.skin || 0, level: p.rpg.level || 1,
         prestige: p.rpg.prestige || 0, floor: p.rpg.highestClearedFloor || 0,
         avatar: p.rpg.avatar || null,
         updatedAt: Date.now()
@@ -598,15 +625,43 @@ function enterDungeonView() {
   renderDungeon();
 }
 
-// 在觸控十字鍵旁注入「🎯 普攻 (F)」按鈕，方便弓手與法師一鍵遠程普攻
 function ensureAttackButtonUI() {
   const tc = $('.touch-controls');
-  if (!tc || $('#rangedAtkBtn')) return;
-  const wrap = document.createElement('div');
-  wrap.style.cssText = 'display:flex;flex-direction:column;gap:6px;justify-content:center';
-  wrap.innerHTML = `<button id="rangedAtkBtn" class="primary-button atk-main-btn" style="min-height:54px;padding:8px 14px">🎯 普攻 (F)<br/><small id="rangedAtkHint" style="font-weight:400;font-size:11px">自動鎖定射程</small></button>`;
-  tc.insertBefore(wrap, $('#skillPad'));
-  $('#rangedAtkBtn')?.addEventListener('click', () => triggerActiveNormalAttack());
+  if (!tc) return;
+  let wrap = $('#atkControlWrap');
+  if (!wrap) {
+    wrap = document.createElement('div');
+    wrap.id = 'atkControlWrap';
+    wrap.style.cssText = 'display:flex;flex-direction:column;gap:6px;justify-content:center;min-width:132px';
+    tc.insertBefore(wrap, $('#skillPad'));
+  }
+  updateAttackControlUI();
+}
+
+function updateAttackControlUI() {
+  const wrap = $('#atkControlWrap');
+  if (!wrap || !state.player?.rpg?.job) return;
+  const job = state.player.rpg.job;
+
+  if (job === 'MAGE') {
+    const mpCost = getMageBasicMpCost();
+    const isMag = state.mageAtkMode !== 'melee';
+    wrap.innerHTML = `
+      <button id="mageMagicAtkBtn" class="ghost-button ${isMag ? 'atk-mode-active' : ''}" style="padding:7px 10px;text-align:left">
+        <b>🔮 魔彈普攻 (F)</b><br/><small style="font-size:10px">射程2格｜90%魔力｜-${mpCost} MP</small>
+      </button>
+      <button id="mageMeleeAtkBtn" class="ghost-button ${!isMag ? 'atk-mode-active' : ''}" style="padding:7px 10px;text-align:left">
+        <b>🦯 法杖近攻 (G)</b><br/><small style="font-size:10px">射程1格｜力量計算｜0 MP</small>
+      </button>
+    `;
+  } else {
+    const hint = job === 'WARRIOR' ? '射程1格｜100%力量' : '射程3格｜60%力量';
+    wrap.innerHTML = `
+      <button id="stdNormalAtkBtn" class="primary-button atk-main-btn" style="min-height:58px;padding:8px 12px">
+        🎯 普攻 (F)<br/><small style="font-weight:400;font-size:10px">${hint}</small>
+      </button>
+    `;
+  }
 }
 
 function loginDemoByKey(demoKey) {
@@ -633,10 +688,7 @@ async function login() {
   if (!rawSid) { setNotice(tx('請輸入學號（或輸入 demo / demo1 / demo2 測試三職業）', 'Enter Student ID or demo / demo1 / demo2')); return; }
 
   const lowerSid = rawSid.toLowerCase();
-  if (DEMO_PRESETS[lowerSid]) {
-    loginDemoByKey(lowerSid);
-    return;
-  }
+  if (DEMO_PRESETS[lowerSid]) { loginDemoByKey(lowerSid); return; }
 
   if (!state.online || !state.firebase) {
     setNotice(tx('正在連接雲端資料庫，請稍候 2 秒再試。', 'Connecting to Firebase, please retry.'));
@@ -707,6 +759,7 @@ function teacherLogin() {
     state.sid = 'teacher_preview';
     state.player = ensurePlayerShape({ name: '教師預覽', points: 999, gold: 5000 }, 'teacher_preview');
     state.player.rpg.job = 'MAGE';
+    state.player.rpg.skin = 1;
     state.player.rpg.level = 30;
     state.player.rpg.unspentStatPoints = 12;
     state.player.rpg.maxUnlockedFloor = 100;
@@ -716,7 +769,7 @@ function teacherLogin() {
     state.player.rpg.hp = st.maxHp;
     state.player.rpg.mp = st.maxMp;
     showTown();
-    showToast(tx('已進入教師管理模式（可重置學生頭像與刪留言）', 'Teacher Admin Mode Active'), 'loot');
+    showToast(tx('已進入教師管理模式', 'Teacher Admin Mode Active'), 'loot');
   } else {
     alert(tx('管理碼不正確', 'Invalid admin code'));
   }
@@ -783,7 +836,26 @@ function closeModals() {
   $('#customModal')?.classList.add('hidden');
 }
 
-// ==================== 頭像上傳 + 16-bit 像素風濾鏡 + 教師重置 ====================
+function openSkinSelectorModal() {
+  const p = state.player?.rpg;
+  if (!p?.job) return;
+  const skins = HERO_SKINS[p.job] || [];
+  openCustomModal(`
+    <div class="section-heading compact">
+      <div><span class="eyebrow">APPEARANCE WARDROBE</span><h3>🎨 選擇角色像素模樣（${JOBS[p.job].zh} 共 9 款）</h3></div>
+      <button class="ghost-button close-custom-modal">✕ 關閉</button>
+    </div>
+    <div class="skin-grid-9">
+      ${skins.map((sk) => `
+        <button class="skin-card pick-wardrobe-skin ${(p.skin || 0) === sk.id ? 'selected' : ''}" data-skin="${sk.id}">
+          <img src="${getHeroSkinDataUrl(p.job, sk.id, state.assets)}" alt="${sk.zh}" />
+          <span>${tx(sk.zh, sk.en)}</span>
+        </button>
+      `).join('')}
+    </div>
+  `);
+}
+
 function processAvatarCanvas(img, mode = 'pixel28') {
   const out = document.createElement('canvas');
   out.width = 96; out.height = 96;
@@ -805,7 +877,6 @@ function processAvatarCanvas(img, mode = 'pixel28') {
     tctx.imageSmoothingEnabled = true;
     tctx.drawImage(img, sx, sy, side, side, 0, 0, pxGrid, pxGrid);
 
-    // 16-bit RPG 調色盤色階量化（令相片一秒變成復古像素畫！）
     const idata = tctx.getImageData(0, 0, pxGrid, pxGrid);
     const d = idata.data;
     const step = mode === 'pixel20' ? 42 : 32;
@@ -827,10 +898,12 @@ function processAvatarCanvas(img, mode = 'pixel28') {
 function openAvatarModal() {
   if (!state.player?.rpg) return;
   if (state.player.rpg.avatarBanned && !state.teacher) {
-    alert(tx('你的自訂頭像功能已被教師鎖定，目前只能使用預設職業圖示。', 'Custom avatar has been disabled by teacher.'));
+    alert(tx('你的自訂頭像功能已被教師鎖定，目前只能使用角色像素圖示。', 'Custom avatar has been disabled by teacher.'));
     return;
   }
-  const cur = state.player.rpg.avatar;
+  const p = state.player.rpg;
+  const fallbackImg = p.job ? getHeroSkinDataUrl(p.job, p.skin || 0, state.assets) : null;
+  const cur = p.avatar || fallbackImg;
   openCustomModal(`
     <div class="section-heading compact">
       <div><span class="eyebrow">PIXEL AVATAR STUDIO</span><h3>📷 上傳頭像與像素風濾鏡</h3></div>
@@ -838,7 +911,7 @@ function openAvatarModal() {
     </div>
     <div style="display:flex;gap:18px;align-items:center;flex-wrap:wrap;margin:12px 0">
       <div id="avatarPreviewBox" style="width:96px;height:96px;border:3px solid #50e0e1;border-radius:8px;overflow:hidden;background:#071522;display:flex;align-items:center;justify-content:center;font-size:42px">
-        ${cur ? `<img src="${cur}" style="width:100%;height:100%;object-fit:cover;image-rendering:pixelated"/>` : (JOBS[state.player.rpg.job]?.icon || '⚗️')}
+        ${cur ? `<img src="${cur}" style="width:100%;height:100%;object-fit:cover;image-rendering:pixelated"/>` : '⚗️'}
       </div>
       <div style="flex:1;min-width:220px">
         <input type="file" id="avatarFileInput" accept="image/*" style="margin-bottom:10px;max-width:100%" />
@@ -847,12 +920,12 @@ function openAvatarModal() {
           <button class="ghost-button avatar-mode-btn ${state.avatarFilterMode === 'pixel20' ? 'active' : ''}" data-mode="pixel20">🕹️ 20px 復古點陣</button>
           <button class="ghost-button avatar-mode-btn ${state.avatarFilterMode === 'clean' ? 'active' : ''}" data-mode="clean">✨ 原圖清晰</button>
         </div>
-        <p class="muted" style="font-size:11px;margin:8px 0 0">系統會自動置中裁切正方形並極致壓縮，請勿上傳不雅或他人惡搞相片（教師可隨時一鍵重置並封鎖）。</p>
+        <p class="muted" style="font-size:11px;margin:8px 0 0">若不自訂上傳，預設會顯示你所選的像素角色模樣。</p>
       </div>
     </div>
     <div class="action-row" style="margin-top:12px">
-      <button class="primary-button" id="saveAvatarBtn">💾 儲存頭像</button>
-      <button class="ghost-button danger-btn" id="clearOwnAvatarBtn">恢復預設職業圖示</button>
+      <button class="primary-button" id="saveAvatarBtn">💾 儲存自訂頭像</button>
+      <button class="ghost-button danger-btn" id="clearOwnAvatarBtn">使用角色模樣作頭像</button>
     </div>
   `);
 
@@ -878,22 +951,15 @@ async function teacherResetStudentAvatar(targetSid, lockUpload = false) {
   if (!state.teacher || !targetSid) return;
   const exactSid = state.rosters.lowerMap[targetSid.trim().toLowerCase()] || targetSid.trim();
 
-  // 1. 清除 Firestore 該學生的頭像與設定封鎖狀態
   if (state.firebase?.gameDb && state.firebase?.setDoc) {
     try {
       const { doc, setDoc, gameDb } = state.firebase;
-      await setDoc(doc(gameDb, 'players', exactSid), {
-        rpg: { avatar: null, avatarBanned: lockUpload }
-      }, { merge: true });
+      await setDoc(doc(gameDb, 'players', exactSid), { rpg: { avatar: null, avatarBanned: lockUpload } }, { merge: true });
     } catch (e) {}
   }
-  // 2. 清除 RTDB 英雄榜頭像
   if (state.firebase?.rtdb && state.firebase?.rtdbSet) {
-    try {
-      await state.firebase.rtdbSet(state.firebase.rtdbRef(state.firebase.rtdb, `leaderboard/${exactSid}/avatar`), null);
-    } catch (e) {}
+    try { await state.firebase.rtdbSet(state.firebase.rtdbRef(state.firebase.rtdb, `leaderboard/${exactSid}/avatar`), null); } catch (e) {}
   }
-  // 3. 清除留言板紀錄內的該生頭像
   state.chat = state.chat.map((c) => (c.sid === exactSid ? { ...c, avatar: null } : c));
   persistChatLocal();
   await syncChatToFirestore();
@@ -902,39 +968,41 @@ async function teacherResetStudentAvatar(targetSid, lockUpload = false) {
   renderAll();
 }
 
-// ==================== 角色管理頁（含刪除角色重練 & Demo 快速切換） ====================
 function renderCharacterManager(panel) {
   const p = state.player.rpg;
   const rec = p.statsRecord || {};
   const acc = rec.quizTotal ? Math.round((rec.quizCorrect / rec.quizTotal) * 100) : 0;
   const showDemoSwitcher = state.teacher || isDemoSid(state.sid);
+  const skinPreview = p.job ? getHeroSkinDataUrl(p.job, p.skin || 0, state.assets) : null;
+  const skinMeta = p.job ? HERO_SKINS[p.job]?.[p.skin || 0] : null;
 
   panel.innerHTML = `
     <div class="section-heading">
-      <div><span class="eyebrow">CHARACTER MANAGEMENT</span><h2>👤 角色檔案與管理中心</h2></div>
+      <div><span class="eyebrow">CHARACTER MANAGEMENT</span><h2>👤 角色檔案與造型管理</h2></div>
       <span class="status-pill online">ID: ${escapeHtml(state.sid)}</span>
     </div>
     <div class="town-card-grid">
       <article class="feature-card">
-        <h3>🪪 冒險者頭像與生涯紀錄</h3>
+        <h3>🪪 角色模樣與自訂頭像</h3>
         <div style="display:flex;gap:14px;align-items:center;margin:10px 0">
-          <div style="width:72px;height:72px;border:2px solid #50e0e1;border-radius:8px;overflow:hidden;display:flex;align-items:center;justify-content:center;font-size:34px;background:#071522">
-            ${p.avatar ? `<img src="${p.avatar}" style="width:100%;height:100%;object-fit:cover;image-rendering:pixelated"/>` : (JOBS[p.job]?.icon || '⚗️')}
+          <div style="width:76px;height:76px;border:2px solid #50e0e1;border-radius:8px;overflow:hidden;display:flex;align-items:center;justify-content:center;font-size:34px;background:#071522">
+            ${skinPreview ? `<img src="${skinPreview}" style="width:100%;height:100%;object-fit:contain;image-rendering:pixelated"/>` : '⚗️'}
           </div>
           <div>
             <b>${escapeHtml(state.player.name)}</b> (${p.job ? JOBS[p.job].zh : '未創角'} LV.${p.level})<br/>
-            <small class="muted">最高樓層：${p.highestClearedFloor || 0}F ｜ 探險局數：${rec.totalRuns || 0}<br/>首領擊破：${rec.bossKills || 0} ｜ 理科秒答準確率：${acc}% (${rec.quizCorrect || 0}/${rec.quizTotal || 0})</small>
+            <small style="color:#ffc857">當前模樣：${skinMeta ? tx(skinMeta.zh, skinMeta.en) : '尚未選擇'}</small><br/>
+            <small class="muted">最高樓層：${p.highestClearedFloor || 0}F ｜ 理科秒答準確率：${acc}%</small>
           </div>
         </div>
         <div class="action-row">
-          <button class="primary-button" id="openAvatarStudioBtn">📷 上傳／像素濾鏡頭像</button>
-          <button class="ghost-button" data-facility="loadout">⚡ 前往配點與技能</button>
+          ${p.job ? `<button class="primary-button" id="openWardrobeBtn">🎨 更換角色模樣 (9款)</button>` : ''}
+          <button class="ghost-button" id="openAvatarStudioBtn">📷 上傳自訂頭像</button>
         </div>
       </article>
 
       <article class="feature-card">
         <h3>♻️ 刪除角色重練（保留自習積分）</h3>
-        <p>想轉玩其他理科職業或重新分配流派？刪除角色後會將<b>等級重置回 LV 1、清空裝備與金幣回初始狀態並重新選擇職業</b>；但你在自習平台辛苦賺取的 <b>${state.player.points} P 積分會 100% 保留</b>！</p>
+        <p>刪除角色後會將<b>等級重置回 LV 1、清空裝備並重新選擇職業與 9 款模樣</b>；但你在自習平台賺取的 <b>${state.player.points} P 積分會 100% 保留</b>！</p>
         <div class="action-row">
           <button class="ghost-button danger-btn" id="deleteRebuildCharBtn">🗑️ 刪除此角色重練</button>
           <button class="ghost-button" id="logoutSwitchBtn">🚪 登出切換帳號</button>
@@ -944,7 +1012,7 @@ function renderCharacterManager(panel) {
       ${showDemoSwitcher ? `
       <article class="feature-card">
         <h3>🧪 測試專用：一鍵切換三大職業試玩號</h3>
-        <p>方便即時測試戰士近戰、弓手 1–3 格距離增傷、以及法師魔力普攻 vs 法杖近攻：</p>
+        <p>即時體驗戰士(1格100%)、弓手(3格60%)、法師(2格90%扣魔 vs 1格近攻)：</p>
         <div class="action-row">
           <button class="ghost-button switch-demo-btn" data-demo="demo">⚙️ demo (LV25 戰士)</button>
           <button class="ghost-button switch-demo-btn" data-demo="demo1">🏹 demo1 (LV25 弓手)</button>
@@ -955,7 +1023,7 @@ function renderCharacterManager(panel) {
       ${state.teacher ? `
       <article class="feature-card">
         <h3>👨‍🏫 教師頭像管理台</h3>
-        <p>輸入學生學號（如 s23070012）即可強制重置其不當頭像，或禁止其再次上傳：</p>
+        <p>輸入學生學號即可強制重置其不當頭像，或禁止其再次上傳：</p>
         <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
           <input id="adminTargetSid" placeholder="輸入學號 s23..." style="background:#071522;border:1px solid #2a506d;color:#fff;padding:7px" />
           <button class="ghost-button" id="adminResetAvatarBtn">🧹 重置頭像</button>
@@ -969,7 +1037,7 @@ function renderCharacterManager(panel) {
 async function deleteAndRebuildCharacter() {
   openConfirm(
     tx('⚠️ 確定刪除角色重練？', 'Delete & Rebuild Character?'),
-    tx(`確定要刪除目前的 LV.${state.player.rpg.level} 角色重頭開始嗎？（你的自習積分 ${state.player.points} P 會安全保留，但等級、配點、裝備與樓層進度將歸零重選職業！）`, 'Your Points will be kept, but level, stats and gear will be reset to LV 1. Proceed?'),
+    tx(`確定要刪除目前的 LV.${state.player.rpg.level} 角色重頭開始嗎？（你的自習積分 ${state.player.points} P 會安全保留，並可重新挑選三大職業與 27 款模樣！）`, 'Your Points will be kept, and you can pick a new class & skin!'),
     async () => {
       const keepSubs = state.player.rpg.enrolledSubjects || ['PHY', 'CHEM'];
       const keepAvatar = state.player.rpg.avatar || null;
@@ -986,12 +1054,11 @@ async function deleteAndRebuildCharacter() {
       state.activeFacility = 'dungeon';
       await cloudSave();
       showTown();
-      showToast(tx('♻️ 角色已重置！請重新選擇你的理科職業！', 'Character reset! Choose your new class!'), 'loot');
+      showToast(tx('♻️ 角色已重置！請挑選新職業與模樣！', 'Character reset!'), 'loot');
     }
   );
 }
 
-// ==================== 迷宮即時配點（含 HP+12 / MP+4）與換裝彈窗 ====================
 function openQuickStatModal() {
   if (!state.player?.rpg) return;
   const p = state.player.rpg;
@@ -1001,7 +1068,7 @@ function openQuickStatModal() {
       <div><span class="eyebrow">IN-DUNGEON STATS</span><h3>📊 即時配點（可用點數：${p.unspentStatPoints}）</h3></div>
       <button class="ghost-button close-custom-modal">✕ 關閉</button>
     </div>
-    <p class="muted" style="font-size:12px;margin:0 0 8px">HP ${st.maxHp} ｜ MP ${st.maxMp} ｜ 物攻 ${st.phyAtk} ｜ 魔攻 ${st.magAtk} ｜ 物防 ${st.phyDef} ｜ 魔防 ${st.magDef}</p>
+    <p class="muted" style="font-size:12px;margin:0 0 8px">HP ${st.maxHp} ｜ MP ${st.maxMp} ｜ 物攻 ${st.phyAtk}${p.job === 'RANGER' ? '(60%遠程)' : ''} ｜ 魔攻 ${st.magAtk}${p.job === 'MAGE' ? '(90%魔導)' : ''} ｜ 物防 ${st.phyDef}</p>
     <div class="stat-grid">
       ${STAT_META.map(([k, lbl]) => `
         <div class="stat-line">
@@ -1082,9 +1149,13 @@ function renderAll() {
   const avEl = $('#playerAvatar');
   if (avEl) {
     avEl.title = tx('點擊上傳或更換像素頭像', 'Click to customize pixel avatar');
-    avEl.innerHTML = p.avatar && String(p.avatar).startsWith('data:image/')
-      ? `<img src="${p.avatar}" alt="avatar" />`
-      : (p.job ? JOBS[p.job].icon : '⚗️');
+    if (p.avatar && String(p.avatar).startsWith('data:image/')) {
+      avEl.innerHTML = `<img src="${p.avatar}" alt="avatar" />`;
+    } else if (p.job) {
+      avEl.innerHTML = `<img src="${getHeroSkinDataUrl(p.job, p.skin || 0, state.assets)}" alt="skin" />`;
+    } else {
+      avEl.textContent = '⚗️';
+    }
   }
 
   $('#playerName').textContent = `${state.player.class ? state.player.class + ' ' : ''}${state.player.name}` + (p.prestige ? ' ' + '⭐'.repeat(Math.min(5, p.prestige)) : '');
@@ -1097,10 +1168,7 @@ function renderAll() {
   $('#goldText').textContent = state.player.gold;
   $('#pointsText').textContent = `${state.player.points} P`;
 
-  const atkHint = $('#rangedAtkHint');
-  if (atkHint && p.job) {
-    atkHint.textContent = p.job === 'WARRIOR' ? '近戰 1格 (110%物攻)' : p.job === 'RANGER' ? '1-3格光箭 (越遠越痛)' : '1-3格魔彈 (魔力成正比)';
-  }
+  updateAttackControlUI();
 
   $$('.facility').forEach((btn) => btn.classList.toggle('active', btn.dataset.facility === state.activeFacility));
   if (state.view === 'town') {
@@ -1121,13 +1189,45 @@ function renderAll() {
 function renderDungeonGate(panel) {
   const p = state.player.rpg;
   if (!p.job) {
-    panel.innerHTML = `<div class="section-heading"><div><span class="eyebrow">CHOOSE YOUR MAJOR</span><h2>🎓 ${tx('選擇你的理科職業', 'Choose Your Science Class')}</h2></div></div>
-      <div class="town-card-grid">${Object.entries(JOBS).map(([id, j]) => `
-        <article class="feature-card">
-          <h3>${j.icon} ${tx(j.zh, j.en)}</h3>
-          <p>HP ${j.stats.hp} ｜ MP ${j.stats.mp}<br/>${id === 'WARRIOR' ? '近戰 1 格高防重擊、慣性護盾與大範圍吸怪' : id === 'RANGER' ? '1–3 格遠程光箭（越遠傷害越高）、高閃避與電磁麻痺' : '1–3 格魔力普攻（近遠皆可發射）＋ 貼身力量杖擊 ＋ 範圍元素魔法'}</p>
-          <div class="action-row"><button class="primary-button choose-job" data-job="${id}">${tx('選擇此職業', 'Select Class')}</button></div>
-        </article>`).join('')}</div>`;
+    const cJob = state.creationJob || 'WARRIOR';
+    const cSkin = state.creationSkin || 0;
+    const skins = HERO_SKINS[cJob] || [];
+    const jobDesc = {
+      WARRIOR: '普攻射程 <b>1 格</b> ｜ 攻擊力 <b>100% 力量基準</b>（0 MP 近戰重擊、高防護盾）',
+      RANGER: '普攻射程 <b>3 格</b> ｜ 攻擊力為同力量戰士的 <b>60%</b>（0 MP 遠程風箏、高閃避爆擊）',
+      MAGE: '普攻射程 <b>2 格</b> ｜ 魔攻為同數值戰士的 <b>90%</b>（可隨時切換 <b>🔮耗MP魔彈</b> 或 <b>🦯0MP力量近攻</b>）'
+    };
+
+    panel.innerHTML = `
+      <div class="section-heading">
+        <div><span class="eyebrow">CHARACTER CREATION</span><h2>🎓 第一步：選擇理科職業與專屬模樣（每職 9 款）</h2></div>
+      </div>
+      <div class="job-tab-bar">
+        ${Object.entries(JOBS).map(([id, j]) => `
+          <button class="job-tab-btn select-creation-job ${cJob === id ? 'active' : ''}" data-job="${id}">
+            <div style="font-size:16px;font-weight:800;margin-bottom:4px">${j.icon} ${tx(j.zh, j.en)}</div>
+            <small style="color:#8daac1;display:block">HP ${j.stats.hp} ｜ MP ${j.stats.mp} ｜ STR ${j.stats.str} ｜ INT ${j.stats.int}</small>
+          </button>
+        `).join('')}
+      </div>
+      <div class="feature-card">
+        <p style="margin:0 0 8px;color:#50e0e1">📌 職業定位：${jobDesc[cJob]}</p>
+        <h3 style="margin:6px 0">🎨 點擊挑選你的角色模樣（共 9 款，創角後亦可隨時在「角色」頁免費更換）：</h3>
+        <div class="skin-grid-9">
+          ${skins.map((sk) => `
+            <button class="skin-card select-creation-skin ${cSkin === sk.id ? 'selected' : ''}" data-skin="${sk.id}">
+              <img src="${getHeroSkinDataUrl(cJob, sk.id, state.assets)}" alt="${sk.zh}" />
+              <span>${tx(sk.zh, sk.en)}</span>
+            </button>
+          `).join('')}
+        </div>
+        <div class="action-row" style="margin-top:14px;justify-content:center">
+          <button class="primary-button" id="confirmCreateCharBtn" style="padding:12px 28px;font-size:16px">
+            ✨ 確認以【${tx(JOBS[cJob].zh, JOBS[cJob].en)} — ${tx(skins[cSkin]?.zh || '', skins[cSkin]?.en || '')}】開始冒險！
+          </button>
+        </div>
+      </div>
+    `;
     return;
   }
 
@@ -1150,12 +1250,13 @@ function renderDungeonGate(panel) {
         </label>
         <div class="action-row">
           <button id="startRunButton" class="primary-button">${state.dungeon ? tx('繼續未完成迷宮（免再扣分）', 'Resume Current Run') : `${tx('出發探索', 'Start Run')} (${cost} P)`}</button>
+          <button class="ghost-button" id="gateWardrobeBtn">🎨 換角色模樣</button>
           ${p.level >= 100 && (p.highestClearedFloor || 0) >= 100 ? `<button id="prestigeButton" class="ghost-button">🎓 博士榮譽轉生 ⭐</button>` : ''}
         </div>
       </article>
       <article class="feature-card">
-        <h3>🎯 ${tx('距離與普攻操作指南', 'Range & Attack Guide')}</h3>
-        <p>• <b>按 F 鍵 ／ 點擊「🎯 普攻」／ 直接點擊畫布怪物</b>：弓手與法師可在 <b>1–3 格</b> 發動普攻！<br/>• <b>弓手</b>：1格(75%) → 2格(100%) → 3格(125% 越遠越痛)。<br/>• <b>法師</b>：按普攻發射<b>魔力彈(INT, 1–3格皆可)</b>；方向鍵直接撞怪則用<b>力量杖擊(STR)</b>！</p>
+        <h3>🎯 ${tx('三大職業射程與火力定位', 'Class Range & Power Balance')}</h3>
+        <p>• <b>🛡️ 戰士</b>：射程 <b>1 格</b>，物攻 <b>100%</b> 力量計算。<br/>• <b>🏹 弓手</b>：射程 <b>3 格</b>，物攻為同力量戰士的 <b>60%</b>。<br/>• <b>⚗️ 法師</b>：<b>🔮魔彈(F鍵)</b> 射程 <b>2 格</b>、魔攻為戰士基準 <b>90%</b>（每次扣 5% INT 魔力，最少 -1 MP）；按 <b>🦯近攻(G鍵)</b> 則為 1 格力量杖擊（0 MP）！</p>
       </article>
     </div>`;
 }
@@ -1166,12 +1267,14 @@ function renderLoadout(panel) {
   const job = JOBS[p.job];
   const skills = SKILLS[p.job];
   const eq = p.equipment || {};
+  const st = stats();
 
   panel.innerHTML = `<div class="section-heading"><div><span class="eyebrow">LAB LOADOUT</span><h2>${job.icon} ${tx(job.zh, job.en)} (LV ${p.level})</h2></div>
     <span class="status-pill online">配點 ${p.unspentStatPoints} ｜ 天賦 ${p.unspentTalentPoints}</span></div>
     <div class="town-card-grid">
       <article class="feature-card">
         <h3>📊 8 大屬性自由配點（可用：${p.unspentStatPoints}）</h3>
+        <p class="muted" style="font-size:12px;margin:0 0 6px">面板物攻：<b>${st.phyAtk}</b> ${p.job === 'RANGER' ? '(60%遠程補正)' : ''} ｜ 面板魔攻：<b>${st.magAtk}</b> ${p.job === 'MAGE' ? `(90%補正｜魔彈耗 ${getMageBasicMpCost()} MP)` : ''}</p>
         <div class="stat-grid">${STAT_META.map(([k, lbl]) => `
           <div class="stat-line"><span><small style="color:#8daac1;display:block">${lbl}</small><b>${p.baseStats[k]}</b></span>
           <button class="ghost-button add-stat" data-stat="${k}" ${p.unspentStatPoints ? '' : 'disabled'}>+${STAT_GAIN[k]}</button></div>`).join('')}
@@ -1242,7 +1345,7 @@ function renderChatEntryHtml(c, allowDelete = false) {
   const timeStr = formatChatTime(c);
   return `<div class="chat-item">
     <div class="chat-meta">
-      <span class="chat-author">${renderAvatarHtml(c.avatar, c.job)}${who}</span>
+      <span class="chat-author">${renderAvatarHtml(c.avatar, c.job, c.skin || 0)}${who}</span>
       <span class="chat-time">${timeStr}
         ${allowDelete && state.teacher && c.sid ? `<button class="ghost-button reset-user-avatar" title="重置此學生頭像" style="padding:2px 5px;font-size:10px" data-sid="${escapeHtml(c.sid)}">🚫頭像</button>` : ''}
         ${allowDelete && state.teacher ? `<button class="ghost-button delete-chat" title="刪除此留言" style="padding:2px 5px;font-size:10px" data-ts="${c.ts || ''}" data-id="${escapeHtml(c.id || '')}">🗑️</button>` : ''}
@@ -1262,7 +1365,7 @@ function renderTavern(panel) {
       <article class="feature-card">
         <h3>🏆 全校迷宮英雄榜（Top 10）</h3>
         ${ranks.length ? ranks.map((r, i) => `<div class="stat-line" style="margin-bottom:6px">
-          <span style="display:flex;align-items:center">#${i + 1}&nbsp;${renderAvatarHtml(r.avatar, r.job)}${r.prestige ? '⭐'.repeat(r.prestige) : ''}${escapeHtml(r.class || '')} ${escapeHtml(r.name)}</span>
+          <span style="display:flex;align-items:center">#${i + 1}&nbsp;${renderAvatarHtml(r.avatar, r.job, r.skin || 0)}${r.prestige ? '⭐'.repeat(r.prestige) : ''}${escapeHtml(r.class || '')} ${escapeHtml(r.name)}</span>
           <span><b>${r.floor || 0}F (LV.${r.level || 1})</b>${state.teacher && r.sid ? ` <button class="ghost-button reset-user-avatar" style="padding:2px 5px;font-size:10px" data-sid="${escapeHtml(r.sid)}">🚫頭像</button>` : ''}</span>
         </div>`).join('') : '<p class="muted">尚無雲端排行紀錄，成為第一位通關者吧！</p>'}
       </article>
@@ -1310,6 +1413,7 @@ async function sendChatMessage(inputSelector) {
     name: state.player.name,
     class: state.player.class || '',
     job: state.player.rpg.job || 'LAB',
+    skin: state.player.rpg.skin || 0,
     level: state.player.rpg.level || 1,
     prestige: state.player.rpg.prestige || 0,
     avatar: state.player.rpg.avatar || null,
@@ -1457,6 +1561,7 @@ function createDungeon(floor) {
     },
     discovered: new Set(),
     cooldowns: {},
+    turnCount: 0,
     runGold: state.dungeon?.runGold || 0,
     runExp: state.dungeon?.runExp || 0,
     runKills: state.dungeon?.runKills || 0,
@@ -1545,7 +1650,6 @@ function finishQuiz(correct, timeout = false) {
   }
 }
 
-// 視線檢查（防止普通弓箭／魔彈直接隔著厚石牆穿牆射怪；折射狙擊技能則可無視障礙）
 function hasLineOfSight(grid, x0, y0, x1, y1) {
   let dx = Math.abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
   let dy = -Math.abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
@@ -1559,22 +1663,29 @@ function hasLineOfSight(grid, x0, y0, x1, y1) {
   }
 }
 
-// ==================== 核心戰鬥：1～3 格距離普攻 & 法師雙模式（撞擊力量 vs 普攻魔力） ====================
-function triggerActiveNormalAttack(specificEnemy = null) {
+function triggerActiveNormalAttack(specificEnemy = null, forcedMageStyle = null) {
   if (!state.dungeon || !$('#modalLayer')?.classList.contains('hidden')) return;
   const d = state.dungeon;
-  const job = state.player.rpg.job || 'WARRIOR';
-  const maxRange = job === 'WARRIOR' ? 1 : 3;
+  const p = state.player.rpg;
+  const job = p.job || 'WARRIOR';
+
+  let mageStyle = forcedMageStyle || state.mageAtkMode || 'magic';
+  if (job === 'MAGE' && specificEnemy) {
+    const clickDist = Math.max(Math.abs(specificEnemy.x - d.player.x), Math.abs(specificEnemy.y - d.player.y));
+    if (clickDist === 2 && !forcedMageStyle) mageStyle = 'magic';
+  }
+
+  const maxRange = job === 'RANGER' ? 3 : (job === 'MAGE' ? (mageStyle === 'melee' ? 1 : 2) : 1);
 
   let target = specificEnemy;
   if (target) {
     const dist = Math.max(Math.abs(target.x - d.player.x), Math.abs(target.y - d.player.y));
     if (dist > maxRange) {
-      showToast(tx(`目標超出普攻射程（上限 ${maxRange} 格）！`, `Out of range (max ${maxRange} tiles)!`), 'bad');
+      showToast(tx(`目標超出射程（當前上限 ${maxRange} 格）！`, `Out of range (max ${maxRange})!`), 'bad');
       return;
     }
     if (dist > 1 && !hasLineOfSight(d.grid, d.player.x, d.player.y, target.x, target.y)) {
-      showToast(tx('視線被牆壁阻擋！（弓手「折射狙擊」可隔牆命中）', 'Blocked by wall!'), 'bad');
+      showToast(tx('視線被牆壁阻擋！', 'Blocked by wall!'), 'bad');
       return;
     }
   } else {
@@ -1584,14 +1695,27 @@ function triggerActiveNormalAttack(specificEnemy = null) {
       .sort((a, b) => a.dist - b.dist || a.e.hp - b.e.hp);
 
     if (!candidates.length) {
-      showToast(tx(`射程（${maxRange} 格）內沒有可攻擊目標！`, `No enemy within ${maxRange} tiles!`), 'bad');
+      showToast(tx(`射程（${maxRange} 格）內沒有敵人！`, `No enemy within ${maxRange} tiles!`), 'bad');
       return;
     }
     target = candidates[0].e;
   }
 
-  // 按主動普攻鍵／點擊怪物：法師固定使用「奧術魔彈（與魔力 INT 成正比，1~3格皆可發射！）」
-  attackEnemy(target, d.floor % 5 === 0, 'active');
+  if (job === 'MAGE' && mageStyle === 'magic') {
+    const mpCost = getMageBasicMpCost();
+    if ((p.mp ?? 0) < mpCost) {
+      const dist = Math.max(Math.abs(target.x - d.player.x), Math.abs(target.y - d.player.y));
+      if (dist <= 1) {
+        showToast(tx(`MP 不足 (${mpCost} MP)，自動改用法杖近攻 (0 MP)！`, 'Low MP! Switched to melee staff!'), 'bad');
+        mageStyle = 'melee';
+      } else {
+        showToast(tx(`MP 不足（魔彈普攻需 ${mpCost} MP）！可拉近至 1 格按 G 用近攻或飲藍水。`, `Need ${mpCost} MP for Magic Bolt!`), 'bad');
+        return;
+      }
+    }
+  }
+
+  attackEnemy(target, d.floor % 5 === 0, mageStyle);
 }
 
 function move(dir) {
@@ -1603,8 +1727,7 @@ function move(dir) {
   const enemy = d.enemies.find((e) => e.x === nx && e.y === ny);
 
   if (enemy && dir !== 'wait') {
-    // 方向鍵撞向相鄰 1 格怪物：近身碰撞（法師撞怪使用「力量 STR 法杖敲擊」）
-    attackEnemy(enemy, d.floor % 5 === 0, 'bump');
+    triggerActiveNormalAttack(enemy, state.player.rpg.job === 'MAGE' ? state.mageAtkMode : null);
     return;
   }
   if (dir !== 'wait' && d.grid[ny]?.[nx] !== 1) return;
@@ -1631,7 +1754,7 @@ function move(dir) {
   renderDungeon();
 }
 
-function attackEnemy(enemy, isBoss, mode = 'active') {
+function attackEnemy(enemy, isBoss, mageStyle = 'magic') {
   const st = stats();
   const p = state.player.rpg;
   const d = state.dungeon;
@@ -1639,41 +1762,37 @@ function attackEnemy(enemy, isBoss, mode = 'active') {
   const gridDist = Math.max(1, Math.max(Math.abs(enemy.x - d.player.x), Math.abs(enemy.y - d.player.y)));
   const isCrit = Math.random() < st.crit;
 
-  // 計算基礎攻擊與距離倍率
   let baseAtk = st.phyAtk;
   let distMult = 1.0;
   let atkName = '普攻';
   let projStyle = null;
+  let mpToSpend = 0;
 
   if (job === 'WARRIOR') {
     baseAtk = st.phyAtk;
-    distMult = 1.1; // 戰士 1 格紮實斬擊
-    atkName = '重劍揮斬';
+    atkName = '重劍斬擊(100%STR)';
   } else if (job === 'RANGER') {
     baseAtk = st.phyAtk;
-    // 弓手距離曲線：1格貼身 75%，2格 100%，3格狙擊 125%（天賦 B2 再額外加成）
     const talentDistBonus = (p.talents?.B2 || 0) * 0.08 * Math.max(0, gridDist - 1);
-    distMult = (gridDist === 1 ? 0.75 : gridDist === 2 ? 1.0 : 1.25) + talentDistBonus;
-    atkName = gridDist === 1 ? '近身短弓刺(75%)' : `光電射擊(${gridDist}格 ${Math.round(distMult * 100)}%)`;
-    if (gridDist >= 1) projStyle = 'arrow';
+    distMult = 1.0 + talentDistBonus;
+    atkName = `光電射擊(${gridDist}格｜60%STR)`;
+    projStyle = 'arrow';
   } else if (job === 'MAGE') {
-    if (mode === 'bump' && gridDist === 1) {
-      // 方向鍵撞怪：法師用力量 STR 法杖近攻
+    if (mageStyle === 'melee') {
       baseAtk = st.phyAtk;
-      distMult = 1.0;
-      atkName = '法杖近攻(STR)';
+      atkName = '法杖近攻(STR｜0MP)';
     } else {
-      // 按 F / 點擊怪物 / 普攻掣：法師用魔力 INT 發射奧術魔彈（1~3 格皆可用！）
       baseAtk = st.magAtk;
-      distMult = gridDist === 1 ? 0.90 : gridDist === 2 ? 1.15 : 0.95;
-      atkName = `奧術魔彈(${gridDist}格 ${Math.round(distMult * 100)}%魔力)`;
+      mpToSpend = getMageBasicMpCost();
+      atkName = `奧術魔彈(${gridDist}格｜90%INT｜-${mpToSpend}MP)`;
       projStyle = 'magic';
     }
   }
 
   const execHit = (quizMult, suffix = '') => {
+    if (mpToSpend > 0) p.mp = Math.max(0, (p.mp ?? st.maxMp) - mpToSpend);
     if (projStyle) spawnProjectileFx(d.player.x, d.player.y, enemy.x, enemy.y, projStyle);
-    const dmg = Math.max(1, Math.floor(baseAtk * distMult * quizMult * (0.93 + Math.random() * 0.14)));
+    const dmg = Math.max(1, Math.floor(baseAtk * distMult * quizMult * (0.95 + Math.random() * 0.1)));
     dealDamage(enemy, dmg, suffix ? `${atkName}・${suffix}` : atkName);
     updateCooldowns();
     enemyTurn();
@@ -1718,10 +1837,10 @@ function useSkill(skillId) {
         log(tx(`${skill[1]} 展開了 ${p.shield} 點護盾！`, `Shield +${p.shield}!`), 'good');
       }
     } else {
-      const range = job === 'WARRIOR' ? (skillId === 'w_7' ? 3 : 2) : 4;
+      const range = job === 'WARRIOR' ? (skillId === 'w_7' ? 3 : 2) : (job === 'MAGE' ? 3 : 4);
       const targets = state.dungeon.enemies.filter((e) => Math.abs(e.x - state.dungeon.player.x) <= range && Math.abs(e.y - state.dungeon.player.y) <= range);
       if (!targets.length && state.dungeon.enemies.length) {
-        showToast(tx('射程內沒有敵人！', 'No enemy in range!'), 'bad');
+        showToast(tx('技能射程內沒有敵人！', 'No enemy in range!'), 'bad');
         p.mp += skill[4];
         state.dungeon.cooldowns[skillId] = 0;
         renderAll();
@@ -1751,13 +1870,13 @@ function putLootIntoBelt(drop) {
   const equipEntry = { ...drop, kind: 'equip', lootedInRun: true };
   if (p.belt.length < 8) {
     p.belt.push(equipEntry);
-    log(tx(`🎒 拾獲【${drop.name}】已放入腰帶（點擊腰帶格可立即穿戴）！`, `Looted ${drop.name} into Belt!`), 'gold');
+    log(tx(`🎒 拾獲【${drop.name}】已放入腰帶！`, `Looted ${drop.name} into Belt!`), 'gold');
     showToast(tx(`🎁 拾獲入腰帶：${drop.name}`, `Belt +1: ${drop.name}`), 'loot');
   } else {
     p.inventory = p.inventory || [];
     equipEntry.inOverflow = true;
     p.inventory.push(equipEntry);
-    log(tx(`📦 腰帶已滿 8 格！【${drop.name}】已暫存戰利品袋（點右側「裝備」可替換）。`, `Belt full! Stored in bag.`), 'gold');
+    log(tx(`📦 腰帶已滿 8 格！【${drop.name}】已暫存戰利品袋。`, `Belt full! Stored in bag.`), 'gold');
     showToast(tx(`📦 腰帶已滿，暫存背包：${drop.name}`, `Bag +1: ${drop.name}`), 'loot');
   }
   renderBelt();
@@ -1833,7 +1952,7 @@ function levelUp() {
     const st = stats();
     p.hp = st.maxHp;
     p.mp = st.maxMp;
-    log(tx(`🎉 升級！達到 LV ${p.level}（獲得 2 點配點，可加到 HP/MP 或六圍）！`, `🎉 Level Up! LV ${p.level}!`), 'gold');
+    log(tx(`🎉 升級！達到 LV ${p.level}（獲得 2 點配點）！`, `🎉 Level Up! LV ${p.level}!`), 'gold');
   }
 }
 
@@ -1877,7 +1996,11 @@ function enemyTurn() {
     }
   }
 
-  p.mp = Math.min(st.maxMp, (p.mp ?? st.maxMp) + Math.max(1, Math.floor(st.spr * 0.15) + (p.job === 'MAGE' && p.talents?.A3 ? p.talents.A3 * 3 : 0)));
+  d.turnCount = (d.turnCount || 0) + 1;
+  const baseRegen = d.turnCount % 2 === 0 ? 1 : 0;
+  const talentRegen = p.job === 'MAGE' && p.talents?.A3 ? p.talents.A3 * 2 : 0;
+  p.mp = Math.min(st.maxMp, (p.mp ?? st.maxMp) + baseRegen + talentRegen);
+
   if (p.hp <= 0) {
     const revIdx = (p.belt || []).findIndex((x) => x.kind === 'item' && x.type === 'revive' && x.qty > 0);
     if (revIdx >= 0) {
@@ -1974,7 +2097,6 @@ function bindEvents() {
   $('#confirmYes')?.addEventListener('click', () => { const fn = state.confirmYes; closeModals(); if (fn) fn(); });
   $('#confirmNo')?.addEventListener('click', () => { const fn = state.confirmNo; closeModals(); if (fn) fn(); });
 
-  // 直接點擊迷宮畫布上的怪物即可發動 1~3 格普攻！
   $('#dungeonCanvas')?.addEventListener('click', (ev) => {
     if (!state.dungeon || !$('#modalLayer')?.classList.contains('hidden')) return;
     const c = $('#dungeonCanvas');
@@ -2012,7 +2134,19 @@ function bindEvents() {
     if (['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) return;
 
     if (e.key === 'm' || e.key === 'M') { state.dungeon.zoomOut = !state.dungeon.zoomOut; renderDungeon(); return; }
-    if (['f', 'F', 'j', 'J', 'Enter'].includes(e.key)) { e.preventDefault(); triggerActiveNormalAttack(); return; }
+    if (['f', 'F', 'j', 'J', 'Enter'].includes(e.key)) {
+      e.preventDefault();
+      if (state.player?.rpg?.job === 'MAGE') { state.mageAtkMode = 'magic'; updateAttackControlUI(); }
+      triggerActiveNormalAttack(null, state.player?.rpg?.job === 'MAGE' ? 'magic' : null);
+      return;
+    }
+    if (['g', 'G'].includes(e.key) && state.player?.rpg?.job === 'MAGE') {
+      e.preventDefault();
+      state.mageAtkMode = 'melee';
+      updateAttackControlUI();
+      triggerActiveNormalAttack(null, 'melee');
+      return;
+    }
 
     const keyMap = { ArrowUp: 'up', w: 'up', W: 'up', ArrowDown: 'down', s: 'down', S: 'down', ArrowLeft: 'left', a: 'left', A: 'left', ArrowRight: 'right', d: 'right', D: 'right', ' ': 'wait' };
     if (keyMap[e.key]) { e.preventDefault(); move(keyMap[e.key]); }
@@ -2029,16 +2163,62 @@ function bindEvents() {
     if (tEl.classList.contains('close-custom-modal')) { closeModals(); return; }
     if (tEl.id === 'townManageEquip') { openQuickEquipModal(); return; }
     if (tEl.id === 'openAvatarStudioBtn') { openAvatarModal(); return; }
+    if (tEl.id === 'openWardrobeBtn' || tEl.id === 'gateWardrobeBtn') { openSkinSelectorModal(); return; }
     if (tEl.id === 'deleteRebuildCharBtn') { deleteAndRebuildCharacter(); return; }
-    if (tEl.id === 'logoutSwitchBtn') {
-      state.dungeon = null; state.player = null; showScreen('loginScreen'); return;
+    if (tEl.id === 'logoutSwitchBtn') { state.dungeon = null; state.player = null; showScreen('loginScreen'); return; }
+    if (tEl.classList.contains('switch-demo-btn')) { loginDemoByKey(tEl.dataset.demo); return; }
+
+    if (tEl.id === 'stdNormalAtkBtn') { triggerActiveNormalAttack(); return; }
+    if (tEl.id === 'mageMagicAtkBtn') {
+      state.mageAtkMode = 'magic';
+      updateAttackControlUI();
+      triggerActiveNormalAttack(null, 'magic');
+      return;
     }
-    if (tEl.classList.contains('switch-demo-btn')) {
-      loginDemoByKey(tEl.dataset.demo);
+    if (tEl.id === 'mageMeleeAtkBtn') {
+      state.mageAtkMode = 'melee';
+      updateAttackControlUI();
+      triggerActiveNormalAttack(null, 'melee');
       return;
     }
 
-    // 頭像濾鏡切換與儲存
+    if (tEl.classList.contains('select-creation-job')) {
+      state.creationJob = tEl.dataset.job;
+      state.creationSkin = 0;
+      renderAll();
+      return;
+    }
+    if (tEl.classList.contains('select-creation-skin')) {
+      state.creationSkin = Number(tEl.dataset.skin) || 0;
+      renderAll();
+      return;
+    }
+    if (tEl.id === 'confirmCreateCharBtn') {
+      const job = state.creationJob || 'WARRIOR';
+      const skin = Number(state.creationSkin) || 0;
+      const p = state.player.rpg;
+      p.job = job;
+      p.skin = skin;
+      p.baseStats = { ...JOBS[job].stats };
+      const firstSkill = SKILLS[job][0][0];
+      p.unlockedSkills = [firstSkill];
+      p.equippedSkills = [firstSkill, null, null, null];
+      const st = stats(); p.hp = st.maxHp; p.mp = st.maxMp;
+      await cloudSave();
+      renderAll();
+      showToast(tx(`🎉 創角完成！歡迎加入 ${JOBS[job].zh}！`, 'Character Created!'), 'loot');
+      return;
+    }
+
+    if (tEl.classList.contains('pick-wardrobe-skin')) {
+      state.player.rpg.skin = Number(tEl.dataset.skin) || 0;
+      await cloudSave();
+      closeModals();
+      renderAll();
+      showToast(tx('✨ 角色模樣已更換！', 'Appearance updated!'), 'loot');
+      return;
+    }
+
     if (tEl.classList.contains('avatar-mode-btn')) {
       state.avatarFilterMode = tEl.dataset.mode;
       $$('.avatar-mode-btn').forEach((b) => b.classList.toggle('active', b.dataset.mode === state.avatarFilterMode));
@@ -2053,23 +2233,18 @@ function bindEvents() {
       if (!draftImg?.src) { showToast(tx('請先選擇一張相片！', 'Select an image first!'), 'bad'); return; }
       state.player.rpg.avatar = draftImg.src;
       state.avatarDraftSource = null;
-      await cloudSave();
-      closeModals();
-      renderAll();
+      await cloudSave(); closeModals(); renderAll();
       showToast(tx('✨ 像素頭像已更新！', 'Avatar saved!'), 'loot');
       return;
     }
     if (tEl.id === 'clearOwnAvatarBtn') {
       state.player.rpg.avatar = null;
       state.avatarDraftSource = null;
-      await cloudSave();
-      closeModals();
-      renderAll();
-      showToast(tx('已恢復預設職業圖示', 'Default icon restored'), 'loot');
+      await cloudSave(); closeModals(); renderAll();
+      showToast(tx('已改用角色模樣作為頭像', 'Using character skin as avatar'), 'loot');
       return;
     }
 
-    // 教師一鍵重置／封鎖學生頭像
     if (tEl.classList.contains('reset-user-avatar')) {
       const targetSid = tEl.dataset.sid;
       if (confirm(`確定強制重置學生 ${targetSid} 的頭像嗎？`)) await teacherResetStudentAvatar(targetSid, false);
@@ -2110,24 +2285,13 @@ function bindEvents() {
     if (tEl.dataset.facility) {
       state.activeFacility = tEl.dataset.facility;
       if (state.player && state.view === 'dungeon') {
-        if (tEl.dataset.facility === 'characters') {
-          showToast(tx('請先回城再管理角色檔案', 'Return to town to manage character'), 'bad');
-        }
+        if (tEl.dataset.facility === 'characters') showToast(tx('請先回城再管理角色檔案', 'Return to town first'), 'bad');
         return;
       }
       if (state.player) showTown();
       return;
     }
-    if (tEl.classList.contains('choose-job')) {
-      const job = tEl.dataset.job, p = state.player.rpg;
-      p.job = job;
-      p.baseStats = { ...JOBS[job].stats };
-      const firstSkill = SKILLS[job][0][0];
-      p.unlockedSkills = [firstSkill];
-      p.equippedSkills = [firstSkill, null, null, null];
-      const st = stats(); p.hp = st.maxHp; p.mp = st.maxMp;
-      await cloudSave(); renderAll(); return;
-    }
+
     if (tEl.id === 'startRunButton') { startRun(); return; }
     if (tEl.id === 'prestigeButton') {
       const p = state.player.rpg;
