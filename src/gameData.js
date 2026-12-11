@@ -1,4 +1,4 @@
-// src/gameData.js — 核心資料表、預設 11x11 視角、低掉寶率(4%)、5% 稀有字頭與 25 款理科怪物圖鑑
+// src/gameData.js — 核心資料表、11x11視角、15%掉金、硬核物價、三階藥水(各上限5支)與強化光柱設定
 
 export const PHY_CONFIG = {
   apiKey: 'AIzaSyAzHIgH35NDtvCRAULOE3_TX9aBa9b_qcs',
@@ -20,24 +20,26 @@ export const CHEM_CONFIG = {
 
 export const DEFAULT_RTDB_URL = 'https://hoyu-rpg-hub-default-rtdb.asia-southeast1.firebasedatabase.app/';
 export const ADMIN_DEFAULT = 'hoyu_sci_admin_2026';
+export const START_GOLD = 30; // 新角色初始金幣下調為 30 G
 
-// ==================== 視角與掉寶平衡設定 ====================
+// ==================== 視角與掉寶／掉金平衡設定 ====================
 export const VIEWPORT_CONFIG = {
-  normalView: 11, // 預設 11×11 像素迷宮視角（原為 9×9）
-  wideView: 15,   // 廣角 15×15 視角（原為 13×13）
-  sightRadius: 7  // 迷霧視野半徑配合 11×11 同步擴大
+  normalView: 11, // 預設 11×11 像素迷宮視角
+  wideView: 15,   // 廣角 15×15 視角
+  sightRadius: 7
 };
 
 export const DROP_RATES = {
-  mobGoldChance: 0.88,      // 小怪 88% 掉落金幣袋在地上
-  mobPotionChance: 0.10,    // 小怪 10% 掉落紅／藍藥水在地上
-  mobEquipChance: 0.04,     // 小怪僅 4% 掉落裝備（大幅下調，告別第一層滿地神裝！）
-  specialPrefixRate: 0.05,  // 嚴格控制在 5% 機率才會出現「特別理科字頭」！
-  chestsPerFloorMin: 1,     // 每層最少寶箱數
-  chestsPerFloorMax: 2      // 每層最多寶箱數
+  mobGoldChance: 0.85,      // 85% 機率掉金幣袋
+  goldValueMult: 0.15,      // 怪物與寶箱金幣金額縮減至原本的 15%！
+  mobPotionChance: 0.10,    // 10% 機率掉落對應樓層藥水
+  mobEquipChance: 0.04,     // 4% 小怪掉裝率
+  specialPrefixRate: 0.05,  // 嚴格 5% 機率出現特別字頭
+  chestsPerFloorMin: 1,
+  chestsPerFloorMax: 2
 };
 
-// ==================== 裝備五階級數與統一顏色系統 ====================
+// ==================== 裝備五階級數與高亮度光柱參數 ====================
 export const RARITY_TIERS = {
   white: {
     key: 'white',
@@ -48,9 +50,10 @@ export const RARITY_TIERS = {
     tagZh: '',
     tagEn: '',
     color: '#e2e8f0',
-    border: '#475569',
-    glow: 'rgba(226, 232, 240, 0.22)',
-    beamHeight: 0
+    border: '#94a3b8',
+    glow: 'rgba(226, 232, 240, 0.45)',
+    beamTiles: 0.95, // 光柱高度（以迷宮格數為倍數）
+    beamWidth: 14
   },
   green: {
     key: 'green',
@@ -62,8 +65,9 @@ export const RARITY_TIERS = {
     tagEn: '[Uncommon] ',
     color: '#4ade80',
     border: '#22c55e',
-    glow: 'rgba(74, 222, 128, 0.35)',
-    beamHeight: 18
+    glow: 'rgba(74, 222, 128, 0.62)',
+    beamTiles: 1.40,
+    beamWidth: 18
   },
   blue: {
     key: 'blue',
@@ -75,8 +79,9 @@ export const RARITY_TIERS = {
     tagEn: '[Rare] ',
     color: '#38bdf8',
     border: '#0284c7',
-    glow: 'rgba(56, 189, 248, 0.45)',
-    beamHeight: 28
+    glow: 'rgba(56, 189, 248, 0.72)',
+    beamTiles: 1.85,
+    beamWidth: 22
   },
   purple: {
     key: 'purple',
@@ -88,8 +93,9 @@ export const RARITY_TIERS = {
     tagEn: '[Epic] ',
     color: '#c084fc',
     border: '#9333ea',
-    glow: 'rgba(192, 132, 252, 0.55)',
-    beamHeight: 40
+    glow: 'rgba(192, 132, 252, 0.82)',
+    beamTiles: 2.35,
+    beamWidth: 28
   },
   gold: {
     key: 'gold',
@@ -101,12 +107,12 @@ export const RARITY_TIERS = {
     tagEn: '[Legendary] ',
     color: '#fbbf24',
     border: '#f59e0b',
-    glow: 'rgba(251, 191, 36, 0.72)',
-    beamHeight: 56
+    glow: 'rgba(251, 191, 36, 0.95)',
+    beamTiles: 2.95,
+    beamWidth: 34
   }
 };
 
-// 一般 95% 無特別字頭時的乾淨基礎裝備材質名（隨樓層推進）
 export const BASE_EQUIP_MATERIALS = [
   { minF: 1,  zh: '鐵製',   en: 'Iron ' },
   { minF: 15, zh: '精鋼',   en: 'Steel ' },
@@ -115,7 +121,6 @@ export const BASE_EQUIP_MATERIALS = [
   { minF: 75, zh: '星隕',   en: 'Neutron ' }
 ];
 
-// 僅 5% 機率觸發的稀有特別字頭（附帶額外屬性倍率加成！）
 export const SPECIAL_PREFIXES = [
   { id: 'supercond', zh: '✦超導的・',     en: '✦Superconducting ', statBonus: { atkPct: 0.12, mp: 8 } },
   { id: 'quantum',   zh: '✦量子糾纏的・', en: '✦Entangled ',       statBonus: { atkPct: 0.15 } },
@@ -135,7 +140,7 @@ export const CHEST_TIERS = {
     en: 'Supply Crate',
     color: '#d97706',
     particleCol: '#fcd34d',
-    dropCount: [2, 3], // 噴出 2~3 個掉落物（金幣/藥水為主，低機率綠/藍裝）
+    dropCount: [2, 3],
     equipChance: 0.25
   },
   silver: {
@@ -154,7 +159,59 @@ export const CHEST_TIERS = {
     color: '#fbbf24',
     particleCol: '#fde047',
     dropCount: [4, 5],
-    equipChance: 1.0 // 必出稀有/史詩/傳說裝備！
+    equipChance: 1.0
+  }
+};
+
+// ==================== 三階紅藍藥水（每種獨立上限 5 支）與硬核物價表 ====================
+export const ITEMS = {
+  hp: {
+    icon: '🧪', kindGroup: 'hp', nameZh: '初級紅水', shortZh: '初紅', nameEn: 'Minor Red Potion',
+    heal: 0.30, cost: 20, maxStack: 5, minFloor: 1, color: '#f87171',
+    descZh: '飲用後立即回復 30% 最大生命值（HP）。每種藥水獨立計算，上限 5 支。',
+    descEn: 'Restores 30% Max HP. Max stack: 5.'
+  },
+  hp_mid: {
+    icon: '⚗️', kindGroup: 'hp', nameZh: '中級紅水', shortZh: '中紅', nameEn: 'Medium Red Potion',
+    heal: 0.55, cost: 64, maxStack: 5, minFloor: 21, color: '#fb7185',
+    descZh: '濃縮型生命藥劑，立即回復 55% 最大生命值（HP）。上限 5 支。',
+    descEn: 'Restores 55% Max HP. Max stack: 5.'
+  },
+  hp_high: {
+    icon: '❤️‍🔥', kindGroup: 'hp', nameZh: '高級紅水', shortZh: '高紅', nameEn: 'Greater Red Elixir',
+    heal: 0.85, cost: 170, maxStack: 5, minFloor: 51, color: '#f43f5e',
+    descZh: '頂級鍊金生命靈藥，立即回復 85% 最大生命值（HP）。上限 5 支。',
+    descEn: 'Restores 85% Max HP. Max stack: 5.'
+  },
+  mp: {
+    icon: '💧', kindGroup: 'mp', nameZh: '初級藍水', shortZh: '初藍', nameEn: 'Minor Blue Potion',
+    heal: 0.30, cost: 24, maxStack: 5, minFloor: 1, color: '#60a5fa',
+    descZh: '飲用後立即回復 30% 最大魔力值（MP）。每種藥水獨立計算，上限 5 支。',
+    descEn: 'Restores 30% Max MP. Max stack: 5.'
+  },
+  mp_mid: {
+    icon: '🔷', kindGroup: 'mp', nameZh: '中級藍水', shortZh: '中藍', nameEn: 'Medium Blue Potion',
+    heal: 0.55, cost: 72, maxStack: 5, minFloor: 21, color: '#38bdf8',
+    descZh: '高純度電解魔力飲，立即回復 55% 最大魔力值（MP）。上限 5 支。',
+    descEn: 'Restores 55% Max MP. Max stack: 5.'
+  },
+  mp_high: {
+    icon: '💎', kindGroup: 'mp', nameZh: '高級藍水', shortZh: '高藍', nameEn: 'Greater Mana Elixir',
+    heal: 0.85, cost: 185, maxStack: 5, minFloor: 51, color: '#818cf8',
+    descZh: '超導量子魔力聖水，立即回復 85% 最大魔力值（MP）。上限 5 支。',
+    descEn: 'Restores 85% Max MP. Max stack: 5.'
+  },
+  escape: {
+    icon: '📜', kindGroup: 'escape', nameZh: '脫出卷軸', shortZh: '脫出', nameEn: 'Escape Scroll',
+    cost: 45, maxStack: 3, minFloor: 1, color: '#fde047',
+    descZh: '撕開後啟動空間折躍，立即安全返回城鎮並 100% 保留本局金幣與腰帶新戰利品。上限 3 張。',
+    descEn: 'Safely return to town keeping 100% run gold and loot. Max stack: 3.'
+  },
+  revive: {
+    icon: '✚', kindGroup: 'revive', nameZh: '復活十字架', shortZh: '復活', nameEn: 'Schrodinger Cross',
+    cost: 15, maxStack: 3, minFloor: 1, color: '#fbbf24', passiveOnly: true,
+    descZh: '【被動守護神器】放在腰帶內即可生效；受到致命傷害倒下時自動消耗 1 個並回復 60% HP 與 MP！上限 3 個。',
+    descEn: 'Passive: Auto-revives with 60% HP/MP upon fatal damage. Max stack: 3.'
   }
 };
 
@@ -184,61 +241,53 @@ export const I18N = {
   }
 };
 
-// ==================== 五大主題迷宮區域 ====================
 export const ZONES = [
-  { idx: 0, min: 1,  max: 20,  zh: '廢棄力學實驗室',       en: 'Abandoned Mechanics Lab',     colors: ['#162f42', '#21465a', '#6bb6a7'], wallCols: ['#0b1926', '#16324a', '#2b5370'], hazard: '齒輪地板' },
-  { idx: 1, min: 21, max: 40,  zh: '高壓光電迴廊',         en: 'High-Voltage Opto-Electro Hall', colors: ['#122c4a', '#1e5272', '#38bdf8'], wallCols: ['#09172b', '#143659', '#2563eb'], hazard: '電極地板' },
-  { idx: 2, min: 41, max: 60,  zh: '酸鹼腐蝕地下水道',     en: 'Acid-Base Corrosion Sewers',  colors: ['#163532', '#26594c', '#a3e635'], wallCols: ['#0a1f1d', '#163d35', '#4d7c0f'], hazard: '酸液格' },
-  { idx: 3, min: 61, max: 80,  zh: '絕對零度與熔岩反應爐', en: 'Absolute-Zero Lava Reactor',  colors: ['#2b2338', '#5c2b3b', '#fb923c'], wallCols: ['#161121', '#3d1c2a', '#ea580c'], hazard: '冰滑／高熱' },
-  { idx: 4, min: 81, max: 100, zh: '量子虛空聖殿',         en: 'Quantum Void Temple',         colors: ['#19183d', '#372669', '#e879f9'], wallCols: ['#0c0b24', '#25184d', '#a855f7'], hazard: '量子裂隙' }
+  { idx: 0, min: 1,  max: 20,  zh: '廢棄力學實驗室',       en: 'Abandoned Mechanics Lab',       colors: ['#162f42', '#21465a', '#6bb6a7'], wallCols: ['#0b1926', '#16324a', '#2b5370'], hazard: '齒輪地板' },
+  { idx: 1, min: 21, max: 40,  zh: '高壓光電迴廊',         en: 'High-Voltage Opto-Electro Hall',colors: ['#122c4a', '#1e5272', '#38bdf8'], wallCols: ['#09172b', '#143659', '#2563eb'], hazard: '電極地板' },
+  { idx: 2, min: 41, max: 60,  zh: '酸鹼腐蝕地下水道',     en: 'Acid-Base Corrosion Sewers',    colors: ['#163532', '#26594c', '#a3e635'], wallCols: ['#0a1f1d', '#163d35', '#4d7c0f'], hazard: '酸液格' },
+  { idx: 3, min: 61, max: 80,  zh: '絕對零度與熔岩反應爐', en: 'Absolute-Zero Lava Reactor',    colors: ['#2b2338', '#5c2b3b', '#fb923c'], wallCols: ['#161121', '#3d1c2a', '#ea580c'], hazard: '冰滑／高熱' },
+  { idx: 4, min: 81, max: 100, zh: '量子虛空聖殿',         en: 'Quantum Void Temple',           colors: ['#19183d', '#372669', '#e879f9'], wallCols: ['#0c0b24', '#25184d', '#a855f7'], hazard: '量子裂隙' }
 ];
 
 export function zoneFor(floor) {
   return ZONES.find((z) => floor >= z.min && floor <= z.max) || ZONES[ZONES.length - 1];
 }
 
-// ==================== 全新 25 款純像素風理科小怪圖鑑（每區 5 款） ====================
 export const MOBS = [
-  // Zone 0: 1~20F 廢棄力學實驗室
-  { id: 'm_gear_slime',  zone: 0, zh: '齒輪史萊姆',   en: 'Gear Slime',       shape: 'slime',     body: '#64748b', accent: '#fbbf24', eye: '#ef4444', flying: false, hpMult: 0.95, atkMult: 0.95 },
-  { id: 'm_spring',      zone: 0, zh: '螺旋彈簧怪',   en: 'Coil Hopper',      shape: 'spring',    body: '#94a3b8', accent: '#38bdf8', eye: '#fde047', flying: false, hpMult: 0.90, atkMult: 1.05 },
-  { id: 'm_caliper_bug', zone: 0, zh: '游標卡尺蠍',   en: 'Vernier Scorpion', shape: 'scorpion',  body: '#b45309', accent: '#cbd5e1', eye: '#ef4444', flying: false, hpMult: 1.05, atkMult: 1.10 },
-  { id: 'm_fork_bat',    zone: 0, zh: '音叉蝙蝠',     en: 'Tuning-Fork Bat',  shape: 'bat',       body: '#475569', accent: '#50e0e1', eye: '#f43f5e', flying: true,  hpMult: 0.82, atkMult: 1.02 },
-  { id: 'm_weight_crab', zone: 0, zh: '砝碼鐵甲蟲',   en: ' Brass-Weight Bug',shape: 'beetle',    body: '#ca8a04', accent: '#fef08a', eye: '#0ea5e9', flying: false, hpMult: 1.25, atkMult: 0.92 },
+  { id: 'm_gear_slime',  zone: 0, zh: '齒輪史萊姆',   en: 'Gear Slime',       shape: 'slime',      body: '#64748b', accent: '#fbbf24', eye: '#ef4444', flying: false, hpMult: 0.95, atkMult: 0.95 },
+  { id: 'm_spring',      zone: 0, zh: '螺旋彈簧怪',   en: 'Coil Hopper',      shape: 'spring',     body: '#94a3b8', accent: '#38bdf8', eye: '#fde047', flying: false, hpMult: 0.90, atkMult: 1.05 },
+  { id: 'm_caliper_bug', zone: 0, zh: '游標卡尺蠍',   en: 'Vernier Scorpion', shape: 'scorpion',   body: '#b45309', accent: '#cbd5e1', eye: '#ef4444', flying: false, hpMult: 1.05, atkMult: 1.10 },
+  { id: 'm_fork_bat',    zone: 0, zh: '音叉蝙蝠',     en: 'Tuning-Fork Bat',  shape: 'bat',        body: '#475569', accent: '#50e0e1', eye: '#f43f5e', flying: true,  hpMult: 0.82, atkMult: 1.02 },
+  { id: 'm_weight_crab', zone: 0, zh: '砝碼鐵甲蟲',   en: 'Brass-Weight Bug', shape: 'beetle',     body: '#ca8a04', accent: '#fef08a', eye: '#0ea5e9', flying: false, hpMult: 1.25, atkMult: 0.92 },
 
-  // Zone 1: 21~40F 高壓光電迴廊
-  { id: 'm_merc_slime',  zone: 1, zh: '水銀導電軟泥', en: 'Mercury Slime',    shape: 'slime',     body: '#cbd5e1', accent: '#38bdf8', eye: '#2563eb', flying: false, hpMult: 1.00, atkMult: 1.00 },
-  { id: 'm_leyden_isp',  zone: 1, zh: '萊頓瓶電靈',   en: 'Leyden Wisp',      shape: 'flaskGhost',body: '#0284c7', accent: '#fde047', eye: '#ffffff', flying: true,  hpMult: 0.88, atkMult: 1.15 },
-  { id: 'm_magnet_gol',  zone: 1, zh: '磁鐵魔偶',     en: 'Magnet Golem',     shape: 'golem',     body: '#334155', accent: '#ef4444', accent2: '#3b82f6', eye: '#fde047', flying: false, hpMult: 1.30, atkMult: 1.05 },
-  { id: 'm_cap_jelly',   zone: 1, zh: '電容脈衝水母', en: 'Capacitor Jelly',  shape: 'jelly',     body: '#06b6d4', accent: '#f472b6', eye: '#fef08a', flying: true,  hpMult: 0.92, atkMult: 1.12 },
-  { id: 'm_prism_eye',   zone: 1, zh: '三棱鏡浮游體', en: 'Prism Floater',    shape: 'prism',     body: '#e0f2fe', accent: '#ec4899', accent2: '#4ade80', eye: '#7c3aed', flying: true,  hpMult: 0.95, atkMult: 1.18 },
+  { id: 'm_merc_slime',  zone: 1, zh: '水銀導電軟泥', en: 'Mercury Slime',    shape: 'slime',      body: '#cbd5e1', accent: '#38bdf8', eye: '#2563eb', flying: false, hpMult: 1.00, atkMult: 1.00 },
+  { id: 'm_leyden_isp',  zone: 1, zh: '萊頓瓶電靈',   en: 'Leyden Wisp',      shape: 'flaskGhost', body: '#0284c7', accent: '#fde047', eye: '#ffffff', flying: true,  hpMult: 0.88, atkMult: 1.15 },
+  { id: 'm_magnet_gol',  zone: 1, zh: '磁鐵魔偶',     en: 'Magnet Golem',     shape: 'golem',      body: '#334155', accent: '#ef4444', accent2: '#3b82f6', eye: '#fde047', flying: false, hpMult: 1.30, atkMult: 1.05 },
+  { id: 'm_cap_jelly',   zone: 1, zh: '電容脈衝水母', en: 'Capacitor Jelly',  shape: 'jelly',      body: '#06b6d4', accent: '#f472b6', eye: '#fef08a', flying: true,  hpMult: 0.92, atkMult: 1.12 },
+  { id: 'm_prism_eye',   zone: 1, zh: '三棱鏡浮游體', en: 'Prism Floater',    shape: 'prism',      body: '#e0f2fe', accent: '#ec4899', accent2: '#4ade80', eye: '#7c3aed', flying: true,  hpMult: 0.95, atkMult: 1.18 },
 
-  // Zone 2: 41~60F 酸鹼腐蝕地下水道
-  { id: 'm_tube_shroom', zone: 2, zh: '試管毒菇',     en: 'Test-Tube Shroom', shape: 'mushroom',  body: '#16a34a', accent: '#a855f7', eye: '#fef08a', flying: false, hpMult: 1.00, atkMult: 1.05 },
-  { id: 'm_beaker_ooze', zone: 2, zh: '燒杯強酸果凍', en: 'Sulfuric Beaker',  shape: 'flaskGhost',body: '#84cc16', accent: '#ecfccb', eye: '#dc2626', flying: false, hpMult: 1.12, atkMult: 1.08 },
-  { id: 'm_litmus_newt', zone: 2, zh: '石蕊變色蜥',   en: 'Litmus Scorpion',  shape: 'scorpion',  body: '#ec4899', accent: '#3b82f6', eye: '#fde047', flying: false, hpMult: 1.02, atkMult: 1.12 },
-  { id: 'm_burette_bat', zone: 2, zh: '滴定管毒蝠',   en: 'Burette Bat',      shape: 'bat',       body: '#065f46', accent: '#bef264', eye: '#fbbf24', flying: true,  hpMult: 0.88, atkMult: 1.14 },
-  { id: 'm_salt_shell',  zone: 2, zh: '結晶鹽甲獸',   en: 'Halite Tortoise',  shape: 'turtle',    body: '#f1f5f9', accent: '#2dd4bf', eye: '#0f172a', flying: false, hpMult: 1.35, atkMult: 0.95 },
+  { id: 'm_tube_shroom', zone: 2, zh: '試管毒菇',     en: 'Test-Tube Shroom', shape: 'mushroom',   body: '#16a34a', accent: '#a855f7', eye: '#fef08a', flying: false, hpMult: 1.00, atkMult: 1.05 },
+  { id: 'm_beaker_ooze', zone: 2, zh: '燒杯強酸果凍', en: 'Sulfuric Beaker',  shape: 'flaskGhost', body: '#84cc16', accent: '#ecfccb', eye: '#dc2626', flying: false, hpMult: 1.12, atkMult: 1.08 },
+  { id: 'm_litmus_newt', zone: 2, zh: '石蕊變色蜥',   en: 'Litmus Scorpion',  shape: 'scorpion',   body: '#ec4899', accent: '#3b82f6', eye: '#fde047', flying: false, hpMult: 1.02, atkMult: 1.12 },
+  { id: 'm_burette_bat', zone: 2, zh: '滴定管毒蝠',   en: 'Burette Bat',      shape: 'bat',        body: '#065f46', accent: '#bef264', eye: '#fbbf24', flying: true,  hpMult: 0.88, atkMult: 1.14 },
+  { id: 'm_salt_shell',  zone: 2, zh: '結晶鹽甲獸',   en: 'Halite Tortoise',  shape: 'turtle',     body: '#f1f5f9', accent: '#2dd4bf', eye: '#0f172a', flying: false, hpMult: 1.35, atkMult: 0.95 },
 
-  // Zone 3: 61~80F 絕對零度與熔岩反應爐
-  { id: 'm_bunsen_imp',  zone: 3, zh: '本生燈火精',   en: 'Bunsen Flame',     shape: 'flame',     body: '#f97316', accent: '#38bdf8', eye: '#ffffff', flying: true,  hpMult: 0.92, atkMult: 1.22 },
-  { id: 'm_ cryo_jelly', zone: 3, zh: '液態氮冰靈',   en: 'Liquid-N2 Sprite', shape: 'jelly',     body: '#7dd3fc', accent: '#e0f2fe', eye: '#1d4ed8', flying: true,  hpMult: 0.95, atkMult: 1.15 },
-  { id: 'm_crucible_t',  zone: 3, zh: '坩堝熔岩龜',   en: 'Crucible Tortoise',shape: 'turtle',    body: '#451a03', accent: '#ef4444', eye: '#fde047', flying: false, hpMult: 1.40, atkMult: 1.05 },
-  { id: 'm_dryice_bat',  zone: 3, zh: '乾冰石像鬼',   en: 'Dry-Ice Gargoyle', shape: 'bat',       body: '#64748b', accent: '#bae6fd', eye: '#38bdf8', flying: true,  hpMult: 1.08, atkMult: 1.16 },
-  { id: 'm_thermo_gol',  zone: 3, zh: '熱電偶雙極偶', en: 'Thermocouple Bot', shape: 'golem',     body: '#7c2d12', accent: '#fb923c', accent2: '#38bdf8', eye: '#fef08a', flying: false, hpMult: 1.28, atkMult: 1.14 },
+  { id: 'm_bunsen_imp',  zone: 3, zh: '本生燈火精',   en: 'Bunsen Flame',     shape: 'flame',      body: '#f97316', accent: '#38bdf8', eye: '#ffffff', flying: true,  hpMult: 0.92, atkMult: 1.22 },
+  { id: 'm_cryo_jelly',  zone: 3, zh: '液態氮冰靈',   en: 'Liquid-N2 Sprite', shape: 'jelly',      body: '#7dd3fc', accent: '#e0f2fe', eye: '#1d4ed8', flying: true,  hpMult: 0.95, atkMult: 1.15 },
+  { id: 'm_crucible_t',  zone: 3, zh: '坩堝熔岩龜',   en: 'Crucible Tortoise',shape: 'turtle',     body: '#451a03', accent: '#ef4444', eye: '#fde047', flying: false, hpMult: 1.40, atkMult: 1.05 },
+  { id: 'm_dryice_bat',  zone: 3, zh: '乾冰石像鬼',   en: 'Dry-Ice Gargoyle', shape: 'bat',        body: '#64748b', accent: '#bae6fd', eye: '#38bdf8', flying: true,  hpMult: 1.08, atkMult: 1.16 },
+  { id: 'm_thermo_gol',  zone: 3, zh: '熱電偶雙極偶', en: 'Thermocouple Bot', shape: 'golem',      body: '#7c2d12', accent: '#fb923c', accent2: '#38bdf8', eye: '#fef08a', flying: false, hpMult: 1.28, atkMult: 1.14 },
 
-  // Zone 4: 81~100F 量子虛空聖殿
-  { id: 'm_q_amoeba',    zone: 4, zh: '量子阿米巴',   en: 'Quantum Amoeba',   shape: 'amoeba',    body: '#a855f7', accent: '#50e0e1', eye: '#fde047', flying: true,  hpMult: 1.08, atkMult: 1.18 },
-  { id: 'm_schrod_cat',  zone: 4, zh: '薛丁格黑貓',   en: 'Schrodinger Cat',  shape: 'cat',       body: '#1e1b4b', accent: '#f472b6', eye: '#4ade80', flying: false, hpMult: 1.05, atkMult: 1.25 },
-  { id: 'm_antimatter',  zone: 4, zh: '反物質暗影',   en: 'Antimatter Shade', shape: 'flame',     body: '#3b0764', accent: '#f43f5e', eye: '#50e0e1', flying: true,  hpMult: 1.00, atkMult: 1.28 },
-  { id: 'm_neutron_arm', zone: 4, zh: '中子星重甲衛', en: 'Neutron Guardian', shape: 'golem',     body: '#312e81', accent: '#fbbf24', accent2: '#c084fc', eye: '#f43f5e', flying: false, hpMult: 1.45, atkMult: 1.18 },
-  { id: 'm_quark_orb',   zone: 4, zh: '夸克三聯球',   en: 'Quark Triplet',    shape: 'prism',     body: '#c084fc', accent: '#ef4444', accent2: '#22c55e', eye: '#ffffff', flying: true,  hpMult: 1.12, atkMult: 1.22 }
+  { id: 'm_q_amoeba',    zone: 4, zh: '量子阿米巴',   en: 'Quantum Amoeba',   shape: 'amoeba',     body: '#a855f7', accent: '#50e0e1', eye: '#fde047', flying: true,  hpMult: 1.08, atkMult: 1.18 },
+  { id: 'm_schrod_cat',  zone: 4, zh: '薛丁格黑貓',   en: 'Schrodinger Cat',  shape: 'cat',        body: '#1e1b4b', accent: '#f472b6', eye: '#4ade80', flying: false, hpMult: 1.05, atkMult: 1.25 },
+  { id: 'm_antimatter',  zone: 4, zh: '反物質暗影',   en: 'Antimatter Shade', shape: 'flame',      body: '#3b0764', accent: '#f43f5e', eye: '#50e0e1', flying: true,  hpMult: 1.00, atkMult: 1.28 },
+  { id: 'm_neutron_arm', zone: 4, zh: '中子星重甲衛', en: 'Neutron Guardian', shape: 'golem',      body: '#312e81', accent: '#fbbf24', accent2: '#c084fc', eye: '#f43f5e', flying: false, hpMult: 1.45, atkMult: 1.18 },
+  { id: 'm_quark_orb',   zone: 4, zh: '夸克三聯球',   en: 'Quark Triplet',    shape: 'prism',      body: '#c084fc', accent: '#ef4444', accent2: '#22c55e', eye: '#ffffff', flying: true,  hpMult: 1.12, atkMult: 1.22 }
 ];
 
 export function getMobsForFloor(floor) {
   const zIdx = zoneFor(floor).idx;
   const primary = MOBS.filter((m) => m.zone === zIdx);
-  // 偶爾混入上一區的高階變種增加豐富度
   if (zIdx > 0 && floor % 3 === 0) {
     const prev = MOBS.filter((m) => m.zone === zIdx - 1);
     return [...primary, ...prev.slice(0, 2)];
@@ -246,7 +295,6 @@ export function getMobsForFloor(floor) {
   return primary.length ? primary : MOBS.slice(0, 5);
 }
 
-// ==================== 20 大理科守關首領 (每 5 層) ====================
 export const BOSSES = [
   ['失控單擺巨像', 'Pendulum Golem', '3 格橫掃'],
   ['水銀汞齊史萊姆王', 'Amalgam King', '毒液與半血分裂'],
@@ -278,7 +326,6 @@ export const BOSSES = [
   power: 16 + i * 4
 }));
 
-// ==================== 三大職業、技能、天賦與道具 ====================
 export const JOBS = {
   WARRIOR: { zh: '力學戰士', en: 'Mechanics Warrior',   icon: '⚙️', stats: { hp: 120, mp: 28, str: 15, vit: 15, agi: 8,  int: 6,  spr: 8,  luk: 8  } },
   RANGER:  { zh: '光電弓手', en: 'Opto-Electro Ranger', icon: '🏹', stats: { hp: 92,  mp: 34, str: 13, vit: 9,  agi: 16, int: 8,  spr: 8,  luk: 14 } },
@@ -329,13 +376,6 @@ export const TALENTS = {
   WARRIOR: [['A1', '剛體重裝流', '護盾值+20%'], ['A2', '受擊反傷', '減傷+8%'], ['A3', '分擔衝擊', '最大HP +12%'], ['B1', '動能狂戰流', '物攻+12%'], ['B2', '擊殺回復', '擊殺回8% HP'], ['B3', '爆擊穿甲', '爆擊率+6%']],
   RANGER:  [['A1', '電磁控場流', '技能增傷+12%'], ['A2', '異常增幅', '雙防+10%'], ['A3', '閃避校準', '閃避率+5%'], ['B1', '光學神狙流', '物攻+12%'], ['B2', '距離增傷', '遠距額外+8%/格'], ['B3', '色散爆擊', '爆擊率+6%']],
   MAGE:    [['A1', '化學平衡流', '治療量+25%'], ['A2', '溢額護盾', '最大HP +12%'], ['A3', '回魔催化', '每回回魔+2'], ['B1', '熵增毀滅流', '魔攻+15%'], ['B2', '二次元素', '爆擊率+6%'], ['B3', '容錯護航', '答錯保留傷害+10%']]
-};
-
-export const ITEMS = {
-  hp:     { icon: '🧪', nameZh: '紅水',       nameEn: 'Red Potion',        heal: 0.38, cost: 40, color: '#f87171' },
-  mp:     { icon: '🔷', nameZh: '藍水',       nameEn: 'Blue Potion',       heal: 0.40, cost: 45, color: '#60a5fa' },
-  escape: { icon: '📜', nameZh: '脫出卷軸',   nameEn: 'Escape Scroll',     cost: 80,   color: '#fde047' },
-  revive: { icon: '✚',  nameZh: '復活十字架', nameEn: 'Schrodinger Cross', cost: 15,   color: '#fbbf24' }
 };
 
 export const EQUIP_ICON = { weapon: '⚔️', armor: '🛡️', accessory: '💍' };
