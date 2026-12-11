@@ -1,4 +1,4 @@
-// src/app.js — 完整重構版（真實 Firebase 三庫聯動 + 掛載 visualEngine 動態去背引擎）
+// src/app.js — 完整升級版（9x9大視角 + 永久留言含時間 + 迷宮即時配點換裝 + 8格裝備腰帶）
 import { attachVisualEngine, renderDungeonAnimated } from './visualEngine.js';
 
 const $ = (s) => document.querySelector(s);
@@ -30,7 +30,7 @@ const I18N = {
     studentId: '學號', pin: '4 位 PIN', language: '語言', enter: '進入實驗室',
     town: '地下研究城 TOWN', townIntro: '在裝備、技能與迷宮之間整備。每 5 層都有理科首領守關。',
     enterDungeon: '進入迷宮', loadout: '角色與配裝', shop: '商店與鐵匠',
-    tavern: '酒館與排行', minimap: '探索地圖', runBag: '本局腰帶'
+    tavern: '酒館與排行', minimap: '探索地圖', runBag: '本局腰帶 (8格)'
   },
   en: {
     title: 'Hoyu Science Mystery Dungeon', loginTitle: 'Enter the Science Lab',
@@ -38,7 +38,7 @@ const I18N = {
     studentId: 'Student ID', pin: '4-digit PIN', language: 'Language', enter: 'Enter Lab',
     town: 'Underground Lab TOWN', townIntro: 'Prepare your loadout, quiz knowledge and expedition.',
     enterDungeon: 'Enter Dungeon', loadout: 'Character & Loadout', shop: 'Shop & Smith',
-    tavern: 'Tavern & Ranking', minimap: 'Map', runBag: 'Run Belt'
+    tavern: 'Tavern & Ranking', minimap: 'Map', runBag: 'Run Belt (8 Slots)'
   }
 };
 
@@ -111,9 +111,10 @@ const ITEMS = {
   hp: { icon: '🧪', nameZh: '紅水', nameEn: 'Red Potion', heal: 0.38, cost: 40 },
   mp: { icon: '🔷', nameZh: '藍水', nameEn: 'Blue Potion', heal: 0.40, cost: 45 },
   escape: { icon: '📜', nameZh: '脫出卷軸', nameEn: 'Escape Scroll', cost: 80 },
-  revive: { icon: '✚', nameZh: '薛丁格復活十字架', nameEn: 'Schrodinger Cross', cost: 15 }
+  revive: { icon: '✚', nameZh: '復活十字架', nameEn: 'Schrodinger Cross', cost: 15 }
 };
 
+const EQUIP_ICON = { weapon: '⚔️', armor: '🛡️', accessory: '💍' };
 const CHAT_FILTER = ['仆街', '屌', '撚', '閪', '冚家', '垃圾', '白痴', 'on9', 'fuck', 'shit', 'bitch', 'idiot'];
 
 const FALLBACK_QUIZ = [
@@ -130,6 +131,48 @@ const ASSET_PATHS = {
   tiles: './assets/sprites/zone-tiles.png'
 };
 
+// 讀取本地所有曾保存過的留言，防止舊紀錄遺失
+function loadInitialLocalChat() {
+  try {
+    const a = JSON.parse(localStorage.getItem('hoyu.chat') || '[]');
+    const b = JSON.parse(localStorage.getItem('hoyu.chat.archive') || '[]');
+    return mergeChats(a, b);
+  } catch (e) { return []; }
+}
+
+function getChatTimestamp(c) {
+  if (Number(c.ts) > 1e11) return Number(c.ts);
+  if (typeof c.id === 'number' && c.id > 1e11) return c.id;
+  const numFromStr = String(c.id || '').replace(/\D/g, '');
+  if (numFromStr.length >= 13) return Number(numFromStr.slice(0, 13));
+  return 0;
+}
+
+function formatChatTime(c) {
+  const ts = getChatTimestamp(c);
+  if (!ts) return '';
+  const d = new Date(ts);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function chatKey(c) {
+  const ts = getChatTimestamp(c);
+  return `${c.name || ''}|${c.text || ''}|${ts ? Math.floor(ts / 2000) : (c.id || '')}`;
+}
+
+function mergeChats(...lists) {
+  const map = new Map();
+  lists.flat().forEach((c) => {
+    if (!c || !c.text) return;
+    const ts = getChatTimestamp(c);
+    const normalized = { ...c, ts: ts || Date.now(), id: c.id || `m_${ts || Date.now()}` };
+    const k = chatKey(normalized);
+    if (!map.has(k)) map.set(k, normalized);
+  });
+  return [...map.values()].sort((a, b) => (a.ts || 0) - (b.ts || 0)).slice(-200);
+}
+
 const state = {
   lang: localStorage.getItem('hoyu.lang') || 'zh',
   sid: '',
@@ -143,7 +186,7 @@ const state = {
   dungeon: null,
   pending: null,
   quizTimer: null,
-  chat: JSON.parse(localStorage.getItem('hoyu.chat') || '[]'),
+  chat: loadInitialLocalChat(),
   leaderboard: [],
   rosters: { phy: {}, chem: {}, lowerMap: {} },
   firebase: null,
@@ -181,20 +224,23 @@ function showToast(text, kind = 'loot') {
   el.textContent = text;
   el.className = `loot-toast ${kind} show`;
   clearTimeout(state.toastTimer);
-  state.toastTimer = setTimeout(() => el.classList.remove('show'), 1800);
+  state.toastTimer = setTimeout(() => el.classList.remove('show'), 1900);
 }
 
+// 傷害浮字自動對應 9x9 或 13x13 鏡頭比例
 function floatText(x, y, text, kind = 'damage') {
   const c = $('#dungeonCanvas');
   const d = state.dungeon;
   if (!c || !d) return;
+  const view = d.zoomOut ? 13 : 9;
+  const half = (view - 1) / 2;
   const rect = c.getBoundingClientRect();
   const el = document.createElement('div');
   el.className = `float-number ${kind}`;
   el.textContent = text;
-  const vx = x - (d.player.x - 6), vy = y - (d.player.y - 6);
-  el.style.left = `${rect.left + (vx + 0.5) * (rect.width / 13)}px`;
-  el.style.top = `${rect.top + (vy + 0.35) * (rect.height / 13)}px`;
+  const vx = x - (d.player.x - half), vy = y - (d.player.y - half);
+  el.style.left = `${rect.left + (vx + 0.5) * (rect.width / view)}px`;
+  el.style.top = `${rect.top + (vy + 0.32) * (rect.height / view)}px`;
   document.body.appendChild(el);
   setTimeout(() => el.remove(), 900);
 }
@@ -220,9 +266,17 @@ function defaultRpg() {
     unlockedSkills: [], equippedSkills: [null, null, null, null],
     equipment: { weapon: null, armor: null, accessory: null },
     inventory: [],
-    belt: [{ type: 'hp', qty: 2 }, { type: 'mp', qty: 1 }, { type: 'escape', qty: 1 }],
+    belt: [{ kind: 'item', type: 'hp', qty: 2 }, { kind: 'item', type: 'mp', qty: 1 }, { kind: 'item', type: 'escape', qty: 1 }],
     statsRecord: { totalRuns: 0, bossKills: 0, quizCorrect: 0, quizTotal: 0 }
   };
+}
+
+function normalizeBelt(rawBelt) {
+  if (!Array.isArray(rawBelt)) return defaultRpg().belt;
+  return rawBelt.filter((x) => x && (x.kind === 'equip' || (x.type && (x.qty ?? 1) > 0))).slice(0, 8).map((x) => {
+    if (x.kind === 'equip' || x.slot) return { ...x, kind: 'equip' };
+    return { kind: 'item', type: x.type, qty: Number(x.qty) || 1 };
+  });
 }
 
 function ensurePlayerShape(raw, sid) {
@@ -245,18 +299,20 @@ function ensurePlayerShape(raw, sid) {
     baseStats: { ...defRpg.baseStats, ...(raw?.rpg?.baseStats || {}) },
     talents: { ...defRpg.talents, ...(raw?.rpg?.talents || {}) },
     equipment: { ...defRpg.equipment, ...(raw?.rpg?.equipment || {}) },
+    inventory: Array.isArray(raw?.rpg?.inventory) ? raw.rpg.inventory : [],
+    belt: normalizeBelt(raw?.rpg?.belt),
     statsRecord: { ...defRpg.statsRecord, ...(raw?.rpg?.statsRecord || {}) }
   };
   if (!Array.isArray(base.rpg.equippedSkills) || base.rpg.equippedSkills.length !== 4) {
     const unlocked = Array.isArray(base.rpg.unlockedSkills) ? base.rpg.unlockedSkills : [];
     base.rpg.equippedSkills = [unlocked[0] || null, unlocked[1] || null, unlocked[2] || null, unlocked[3] || null];
   }
-  if (!Array.isArray(base.rpg.belt)) base.rpg.belt = defRpg.belt;
   if (sid === 'demo') base.points = 999;
   return base;
 }
 
 function stats() {
+  if (!state.player?.rpg) return { hp: 100, mp: 30, maxHp: 100, maxMp: 30, phyAtk: 20, magAtk: 20, phyDef: 10, magDef: 10, crit: 0.05, dodge: 0.03 };
   const p = state.player.rpg;
   const b = p.baseStats;
   const prestigeMult = 1 + (p.prestige || 0) * 0.1;
@@ -264,13 +320,15 @@ function stats() {
   const eq = p.equipment || {};
   const wMult = 1 + ((eq.weapon?.enhanceLv || 0) * 0.08);
   const aMult = 1 + ((eq.armor?.enhanceLv || 0) * 0.08);
+  const accStats = eq.accessory?.stats || {};
 
-  const wAtk = Math.round((eq.weapon?.stats?.atk || 0) * wMult);
-  const aDef = Math.round((eq.armor?.stats?.def || 0) * aMult);
-  const aHp = Math.round((eq.armor?.stats?.hp || 0) * aMult);
+  const wAtk = Math.round((eq.weapon?.stats?.atk || 0) * wMult) + (accStats.atk || 0);
+  const aDef = Math.round((eq.armor?.stats?.def || 0) * aMult) + (accStats.def || 0);
+  const aHp = Math.round((eq.armor?.stats?.hp || 0) * aMult) + (accStats.hp || 0);
+  const aMp = accStats.mp || 0;
 
   const maxHp = Math.round((b.hp + (p.level - 1) * 6 + aHp) * prestigeMult * (1 + (t.A3 && p.job === 'WARRIOR' ? t.A3 * 0.12 : 0) + (t.A2 && p.job === 'MAGE' ? t.A2 * 0.12 : 0)));
-  const maxMp = Math.round((b.mp + (p.level - 1) * 2.5) * prestigeMult);
+  const maxMp = Math.round((b.mp + (p.level - 1) * 2.5 + aMp) * prestigeMult);
   const phyAtk = Math.round((b.str * 2.2 + 8 + wAtk) * prestigeMult * (1 + ((p.job !== 'MAGE' && t.B1) ? t.B1 * 0.12 : 0)));
   const magAtk = Math.round((b.int * 2.4 + 8 + wAtk) * prestigeMult * (1 + ((p.job === 'MAGE' && t.B1) ? t.B1 * 0.15 : 0)));
   const phyDef = Math.round((b.vit * 1.8 + aDef) * prestigeMult);
@@ -281,9 +339,36 @@ function stats() {
   return { ...b, maxHp, maxMp, phyAtk, magAtk, phyDef, magDef, crit, dodge };
 }
 
+function equipSummary(item) {
+  if (!item) return tx('未裝備', 'None');
+  const s = item.stats || {};
+  const parts = [];
+  if (s.atk) parts.push(`攻+${Math.round(s.atk * (1 + (item.enhanceLv || 0) * 0.08))}`);
+  if (s.def) parts.push(`防+${Math.round(s.def * (1 + (item.enhanceLv || 0) * 0.08))}`);
+  if (s.hp) parts.push(`HP+${Math.round(s.hp * (1 + (item.enhanceLv || 0) * 0.08))}`);
+  if (s.mp) parts.push(`MP+${s.mp}`);
+  return `${item.name}${item.enhanceLv ? ` +${item.enhanceLv}` : ''} (${parts.join(' / ')})`;
+}
+
 function saveLocal() {
   if (!state.player || !state.sid) return;
   localStorage.setItem(`hoyu.player.${state.sid}`, JSON.stringify(state.player));
+}
+
+function persistChatLocal() {
+  localStorage.setItem('hoyu.chat', JSON.stringify(state.chat.slice(-200)));
+  localStorage.setItem('hoyu.chat.archive', JSON.stringify(state.chat.slice(-200)));
+}
+
+async function syncChatToFirestore() {
+  if (!state.firebase?.gameDb || !state.firebase?.setDoc) return;
+  try {
+    const { doc, setDoc, gameDb } = state.firebase;
+    await setDoc(doc(gameDb, 'meta', 'rpgChat'), {
+      messages: state.chat.slice(-200),
+      updatedAt: new Date().toISOString()
+    }, { merge: true });
+  } catch (e) { console.warn('Chat Firestore backup warning:', e.message); }
 }
 
 async function cloudSave() {
@@ -313,9 +398,7 @@ async function cloudSave() {
         updatedAt: Date.now()
       });
     }
-  } catch (e) {
-    console.warn('Cloud save warning:', e.message);
-  }
+  } catch (e) { console.warn('Cloud save warning:', e.message); }
 }
 
 async function setupFirebase() {
@@ -330,7 +413,6 @@ async function setupFirebase() {
     const phyDb = getFirestore(phyApp);
     const chemDb = getFirestore(chemApp);
 
-    // 1. 讀取兩科輕量學生名冊（支援自動判斷純物/純化/雙修及忽略大小寫學號）
     const loadRoster = async (db, key) => {
       try {
         const snap = await getDoc(doc(db, 'meta', 'studentRoster'));
@@ -339,11 +421,10 @@ async function setupFirebase() {
           state.rosters[key] = map;
           Object.keys(map).forEach((id) => { state.rosters.lowerMap[id.toLowerCase()] = id; });
         }
-      } catch (e) { console.warn(`Roster ${key}:`, e.message); }
+      } catch (e) {}
     };
     await Promise.all([loadRoster(phyDb, 'phy'), loadRoster(chemDb, 'chem')]);
 
-    // 2. 從物理庫或化學庫讀取 meta/gameHubConfig
     let hubCfg = null;
     for (const db of [phyDb, chemDb]) {
       try {
@@ -361,15 +442,30 @@ async function setupFirebase() {
       const hubApp = getOrInit({ ...hubCfg, databaseURL: hubCfg.databaseURL || DEFAULT_RTDB_URL }, 'hoyuGameHub');
       gameDb = getFirestore(hubApp);
 
-      // 3. 獨立初始化 RTDB（即使 RTDB 尚未開通亦絕不影響 Firestore 連線！）
+      // 先從 Firestore meta/rpgChat 載入永久歷史留言，並與本地舊留言無縫合併！
+      try {
+        const chatSnap = await getDoc(doc(gameDb, 'meta', 'rpgChat'));
+        const fsMsgs = chatSnap.exists() ? (chatSnap.data()?.messages || []) : [];
+        const beforeCount = fsMsgs.length;
+        state.chat = mergeChats(state.chat, fsMsgs);
+        persistChatLocal();
+        renderSideChat();
+        if (state.chat.length > beforeCount) {
+          await setDoc(doc(gameDb, 'meta', 'rpgChat'), { messages: state.chat, updatedAt: new Date().toISOString() }, { merge: true });
+        }
+      } catch (e) { console.warn('Load rpgChat warning:', e.message); }
+
       try {
         const dbMod = await import('https://www.gstatic.com/firebasejs/10.12.5/firebase-database.js');
         rtdb = dbMod.getDatabase(hubApp, hubCfg.databaseURL || DEFAULT_RTDB_URL);
         rtdbRef = dbMod.ref; rtdbPush = dbMod.push; rtdbSet = dbMod.set; rtdbRemove = dbMod.remove;
 
-        dbMod.onValue(dbMod.query(dbMod.ref(rtdb, 'lobbyChat/messages'), dbMod.limitToLast(40)), (snap) => {
+        dbMod.onValue(dbMod.query(dbMod.ref(rtdb, 'lobbyChat/messages'), dbMod.limitToLast(200)), (snap) => {
           const val = snap.val() || {};
-          state.chat = Object.entries(val).map(([id, v]) => ({ id, ...v }));
+          const rtdbList = Object.entries(val).map(([id, v]) => ({ id, ...v }));
+          // 合併而非覆蓋！確保本地舊留言與 Firestore 歷史紀錄永遠不會消失！
+          state.chat = mergeChats(state.chat, rtdbList);
+          persistChatLocal();
           renderSideChat();
           if (state.view === 'town' && state.activeFacility === 'tavern') renderTavern($('#townPanel'));
         });
@@ -378,9 +474,7 @@ async function setupFirebase() {
           state.leaderboard = Object.values(val).sort((a, b) => (b.prestige - a.prestige) || (b.floor - a.floor) || (b.level - a.level));
           if (state.view === 'town' && state.activeFacility === 'tavern') renderTavern($('#townPanel'));
         });
-      } catch (rtdbErr) {
-        console.warn('RTDB optional fallback:', rtdbErr.message);
-      }
+      } catch (rtdbErr) { console.warn('RTDB optional fallback:', rtdbErr.message); }
     }
 
     state.firebase = { phyDb, chemDb, gameDb, rtdb, doc, getDoc, setDoc, rtdbRef, rtdbPush, rtdbSet, rtdbRemove };
@@ -403,7 +497,7 @@ async function loadQuiz() {
       const data = await res.json();
       if (Array.isArray(data) && data.length) state.quizData = data;
     }
-  } catch (e) { console.warn('Using built-in quiz fallback'); }
+  } catch (e) {}
 }
 
 function updateI18n() {
@@ -429,7 +523,7 @@ function showTown() {
   showScreen('gameScreen');
   $('#townView')?.classList.remove('hidden');
   $('#dungeonView')?.classList.add('hidden');
-  $('#modalLayer')?.classList.add('hidden');
+  closeModals();
   state.view = 'town';
   renderAll();
 }
@@ -452,7 +546,6 @@ async function login() {
 
   if (!rawSid) { setNotice(tx('請輸入學號（或輸入 demo 測試）', 'Please enter your Student ID (or demo)')); return; }
 
-  // 1. 支援 demo / 0000 離線展示
   if (rawSid.toLowerCase() === 'demo') {
     state.teacher = false;
     state.sid = 'demo';
@@ -463,7 +556,7 @@ async function login() {
   }
 
   if (!state.online || !state.firebase) {
-    setNotice(tx('目前尚未連上雲端，請稍候 2 秒再按或檢查網絡。', 'Connecting to Firebase, please retry in a moment.'));
+    setNotice(tx('正在連接雲端資料庫，請稍候 2 秒再試。', 'Connecting to Firebase, please retry.'));
     return;
   }
 
@@ -471,7 +564,6 @@ async function login() {
   const { phyDb, chemDb, gameDb, doc, getDoc } = state.firebase;
   const exactSid = state.rosters.lowerMap[rawSid.toLowerCase()] || rawSid;
 
-  // 2. 向物理及化學庫驗證學生真實資料與 PIN，同時判定選修科目
   let stuDoc = null;
   const subjects = [];
   if (state.rosters.phy[exactSid]) subjects.push('PHY');
@@ -489,12 +581,12 @@ async function login() {
   }
 
   if (!stuDoc) {
-    setNotice(tx(`找不到學號「${rawSid}」，請確認大小寫或學號是否正確。`, `Student ID "${rawSid}" not found.`));
+    setNotice(tx(`找不到學號「${rawSid}」，請檢查輸入。`, `Student ID "${rawSid}" not found.`));
     return;
   }
   const realPin = stuDoc.pin != null ? String(stuDoc.pin).trim() : '';
   if (!realPin) {
-    setNotice(tx('你尚未設定 PIN，請先到物理或化學自習平台設定 4 位 PIN！', 'Please set up your 4-digit PIN on the Physics/Chemistry portal first!'));
+    setNotice(tx('你尚未設定 PIN，請先到物理或化學自習平台設定 4 位 PIN！', 'Please set up your PIN on the Physics/Chemistry portal first!'));
     return;
   }
   if (pin !== realPin) {
@@ -502,13 +594,12 @@ async function login() {
     return;
   }
 
-  // 3. 讀取跨科中心 hoyu-rpg-hub 的 players/{exactSid}
   let cloudData = null;
   if (gameDb) {
     try {
       const pSnap = await getDoc(doc(gameDb, 'players', exactSid));
       if (pSnap.exists()) cloudData = pSnap.data();
-    } catch (e) { console.warn('Load player error:', e.message); }
+    } catch (e) {}
   }
 
   state.teacher = false;
@@ -548,6 +639,7 @@ function teacherLogin() {
     state.player = ensurePlayerShape({ name: '教師預覽', points: 999, gold: 5000 }, 'teacher_preview');
     state.player.rpg.job = 'MAGE';
     state.player.rpg.level = 30;
+    state.player.rpg.unspentStatPoints = 10;
     state.player.rpg.maxUnlockedFloor = 100;
     state.player.rpg.unlockedSkills = SKILLS.MAGE.map((s) => s[0]);
     state.player.rpg.equippedSkills = SKILLS.MAGE.slice(0, 4).map((s) => s[0]);
@@ -571,7 +663,29 @@ function log(msg, kind = '') {
   while (box.children.length > 30) box.lastChild.remove();
 }
 
+function ensureCustomModal() {
+  let card = $('#customModal');
+  if (!card) {
+    card = document.createElement('div');
+    card.id = 'customModal';
+    card.className = 'custom-modal-card panel hidden';
+    $('#modalLayer')?.appendChild(card);
+  }
+  return card;
+}
+
+function openCustomModal(html) {
+  const card = ensureCustomModal();
+  $('#modalLayer')?.classList.remove('hidden');
+  $('#quizModal')?.classList.add('hidden');
+  $('#storyModal')?.classList.add('hidden');
+  $('#confirmModal')?.classList.add('hidden');
+  card.classList.remove('hidden');
+  card.innerHTML = html;
+}
+
 function showStory(title, text) {
+  ensureCustomModal().classList.add('hidden');
   $('#modalLayer')?.classList.remove('hidden');
   $('#storyModal')?.classList.remove('hidden');
   $('#quizModal')?.classList.add('hidden');
@@ -581,6 +695,7 @@ function showStory(title, text) {
 }
 
 function openConfirm(title, text, onYes, onNo = null) {
+  ensureCustomModal().classList.add('hidden');
   $('#modalLayer')?.classList.remove('hidden');
   $('#confirmModal')?.classList.remove('hidden');
   $('#quizModal')?.classList.add('hidden');
@@ -596,6 +711,97 @@ function closeModals() {
   $('#quizModal')?.classList.add('hidden');
   $('#storyModal')?.classList.add('hidden');
   $('#confirmModal')?.classList.add('hidden');
+  $('#customModal')?.classList.add('hidden');
+}
+
+// 迷宮內操作 1：即時配點彈窗 (#quickStat)
+function openQuickStatModal() {
+  if (!state.player?.rpg) return;
+  const p = state.player.rpg;
+  const st = stats();
+  const labels = {
+    str: 'STR 力量 (物攻)', vit: 'VIT 耐力 (物防/HP)',
+    agi: 'AGI 速度 (閃避)', int: 'INT 魔力 (魔攻)',
+    spr: 'SPR 精神 (魔防/回魔)', luk: 'LUK 幸運 (爆擊/掉寶)'
+  };
+  openCustomModal(`
+    <div class="section-heading compact">
+      <div><span class="eyebrow">IN-DUNGEON STATS</span><h3>📊 迷宮即時配點（可用點數：${p.unspentStatPoints}）</h3></div>
+      <button class="ghost-button close-custom-modal">✕ 關閉</button>
+    </div>
+    <p class="muted" style="font-size:12px;margin:0 0 8px">物攻 ${st.phyAtk} ｜ 魔攻 ${st.magAtk} ｜ 物防 ${st.phyDef} ｜ 魔防 ${st.magDef} ｜ 爆擊 ${Math.round(st.crit * 100)}% ｜ 閃避 ${Math.round(st.dodge * 100)}%</p>
+    <div class="stat-grid">
+      ${Object.entries(labels).map(([k, lbl]) => `
+        <div class="stat-line">
+          <span><small style="color:#8daac1;display:block">${lbl}</small><b>${p.baseStats[k]}</b></span>
+          <button class="primary-button modal-add-stat" data-stat="${k}" ${p.unspentStatPoints > 0 ? '' : 'disabled'}>+1</button>
+        </div>
+      `).join('')}
+    </div>
+  `);
+}
+
+// 迷宮內操作 2：即時換裝與腰帶裝備整理彈窗 (#quickEquip)
+function openQuickEquipModal() {
+  if (!state.player?.rpg) return;
+  const p = state.player.rpg;
+  const eq = p.equipment || {};
+  const beltEquips = (p.belt || []).map((b, idx) => (b?.kind === 'equip' ? { item: b, source: 'belt', idx } : null)).filter(Boolean);
+  const invEquips = (p.inventory || []).map((item, idx) => (item?.slot ? { item, source: 'inv', idx } : null)).filter(Boolean);
+  const allEquips = [...beltEquips, ...invEquips];
+
+  openCustomModal(`
+    <div class="section-heading compact">
+      <div><span class="eyebrow">EQUIPMENT & BELT</span><h3>🎒 身上裝備與腰帶戰利品</h3></div>
+      <button class="ghost-button close-custom-modal">✕ 關閉</button>
+    </div>
+    <div>
+      <div class="equip-row"><span>⚔️ 武器：<b>${escapeHtml(equipSummary(eq.weapon))}</b></span></div>
+      <div class="equip-row"><span>🛡️ 防具：<b>${escapeHtml(equipSummary(eq.armor))}</b></span></div>
+      <div class="equip-row"><span>💍 飾品：<b>${escapeHtml(equipSummary(eq.accessory))}</b></span></div>
+    </div>
+    <h4 style="margin:14px 0 6px;color:#50e0e1">📦 可穿戴裝備（腰帶拾獲 ／ 隨身備用）</h4>
+    ${allEquips.length ? allEquips.map(({ item, source, idx }) => `
+      <div class="equip-row">
+        <div>
+          <b>${EQUIP_ICON[item.slot] || '📦'} ${escapeHtml(equipSummary(item))}</b>
+          <small style="display:block;color:#8daac1">${source === 'belt' ? '📍 位於本局腰帶格' : '🏠 位於倉庫備用欄'}</small>
+        </div>
+        <div style="display:flex;gap:6px">
+          <button class="primary-button equip-from-bag" data-source="${source}" data-idx="${idx}">穿戴</button>
+          <button class="ghost-button drop-from-bag" data-source="${source}" data-idx="${idx}">丟棄</button>
+        </div>
+      </div>
+    `).join('') : '<p class="muted">目前腰帶與背包沒有備用裝備。打倒怪物或首領拾獲的裝備會顯示於此！</p>'}
+  `);
+}
+
+function equipFromSource(source, idx) {
+  const p = state.player.rpg;
+  const list = source === 'belt' ? p.belt : p.inventory;
+  const picked = list?.[idx];
+  if (!picked || !picked.slot) return;
+
+  const prevMaxHp = stats().maxHp;
+  const oldEquipped = p.equipment[picked.slot] || null;
+  const cleanNew = { ...picked };
+  delete cleanNew.lootedInRun;
+  p.equipment[picked.slot] = cleanNew;
+
+  if (oldEquipped) {
+    list[idx] = source === 'belt' ? { ...oldEquipped, kind: 'equip' } : oldEquipped;
+  } else {
+    list.splice(idx, 1);
+  }
+
+  const newSt = stats();
+  if (newSt.maxHp > prevMaxHp) p.hp = Math.min(newSt.maxHp, (p.hp ?? prevMaxHp) + (newSt.maxHp - prevMaxHp));
+  else p.hp = Math.min(newSt.maxHp, p.hp ?? newSt.maxHp);
+
+  saveLocal();
+  renderAll();
+  if (state.view === 'dungeon') renderDungeon();
+  showToast(tx(`⚡ 已裝備：${cleanNew.name}`, `Equipped ${cleanNew.name}!`), 'loot');
 }
 
 function renderAll() {
@@ -668,7 +874,7 @@ function renderDungeonGate(panel) {
       </article>
       <article class="feature-card">
         <h3>⚡ ${tx('戰鬥與撤退規則', 'Combat & Retreat Rules')}</h3>
-        <p>• 普通小怪普攻<b>免答題</b>直接揮刀；施放<b>技能、爆擊或打 BOSS</b> 觸發 12 秒理科題！<br/>• 每層樓梯旁均有<b>💠回城傳送陣</b>可全額帶走金幣與戰利品。<br/>• 若不幸戰敗，等級與身上裝備 <b>100% 保留</b>，僅本趟未結算金幣減半。</p>
+        <p>• 普通小怪普攻<b>免答題</b>直接揮刀；施放<b>技能、爆擊或打 BOSS</b> 觸發 12 秒理科題！<br/>• 拾獲裝備會直接放入<b>8 格腰帶</b>，點擊即可即時穿戴。<br/>• 每層樓梯旁均有<b>💠回城傳送陣</b>可全額存檔。</p>
       </article>
     </div>`;
 }
@@ -689,7 +895,10 @@ function renderLoadout(panel) {
           <div class="stat-line"><span>${k.toUpperCase()}</span><b>${p.baseStats[k]}</b>
           <button class="ghost-button add-stat" data-stat="${k}" ${p.unspentStatPoints ? '' : 'disabled'}>+1</button></div>`).join('')}
         </div>
-        <p class="muted" style="margin-top:8px">目前武器：<b>${eq.weapon ? `${eq.weapon.name} (+${eq.weapon.enhanceLv || 0})` : '新手器械'}</b> ｜ 防具：<b>${eq.armor ? `${eq.armor.name} (+${eq.armor.enhanceLv || 0})` : '實驗白袍'}</b></p>
+        <div style="margin-top:10px;display:flex;justify-content:space-between;align-items:center">
+          <span class="muted" style="font-size:12px">武器：<b>${escapeHtml(equipSummary(eq.weapon))}</b><br/>防具：<b>${escapeHtml(equipSummary(eq.armor))}</b></span>
+          <button class="ghost-button" id="townManageEquip">🎒 更換裝備 (${(p.inventory || []).length + (p.belt || []).filter((x) => x.kind === 'equip').length})</button>
+        </div>
       </article>
       <article class="feature-card">
         <h3>🌳 LV 20 雙流派天賦（可用：${p.unspentTalentPoints}）</h3>
@@ -720,7 +929,7 @@ function renderShop(panel) {
     <div class="town-card-grid">
       <article class="feature-card">
         <h3>🪙 金幣補給店（隨身腰帶上限 8 格）</h3>
-        <p>購買藥水與脫出卷軸，為深層迷宮做好準備。</p>
+        <p>購買藥水與脫出卷軸，同類藥水會自動疊加於同一格腰帶。</p>
         <div class="action-row">
           <button class="ghost-button buy-item" data-type="hp">🧪 紅水 (40G)</button>
           <button class="ghost-button buy-item" data-type="mp">🔷 藍水 (45G)</button>
@@ -738,31 +947,44 @@ function renderShop(panel) {
       </article>
       <article class="feature-card">
         <h3>🔨 鐵匠裝備強化（+1 至 +10）</h3>
-        <p>每級提升 8% 主屬性，+5 起有機率失敗但不爆裝。目前武器：<b>${eq ? `${eq.name} +${eq.enhanceLv || 0}` : '基礎研究武器'}</b></p>
+        <p>每級提升 8% 主屬性，+5 起有機率失敗但不爆裝。目前武器：<b>${eq ? `${escapeHtml(eq.name)} +${eq.enhanceLv || 0}` : '基礎研究武器'}</b></p>
         <div class="action-row"><button class="primary-button enhance-item">強化武器 (${enhCost} G)</button></div>
       </article>
     </div>`;
 }
 
+// 渲染單條留言（統一顯示：人 / 時間 / 留言內容）
+function renderChatEntryHtml(c, allowDelete = false) {
+  const star = c.prestige ? `⭐${c.prestige} ` : '';
+  const cls = c.class ? `${escapeHtml(c.class)} ` : '';
+  const jobStr = c.job && JOBS[c.job] ? `${JOBS[c.job].zh} ` : (c.job ? `${escapeHtml(c.job)} ` : '');
+  const who = `${star}${cls}${escapeHtml(c.name || '同學')} (${jobStr}LV.${c.level || 1})`;
+  const timeStr = formatChatTime(c);
+  return `<div class="chat-item">
+    <div class="chat-meta">
+      <span class="chat-author">👤 ${who}</span>
+      <span class="chat-time">${timeStr}${allowDelete && state.teacher ? ` <button class="ghost-button delete-chat" style="padding:2px 6px;font-size:10px" data-ts="${c.ts || ''}" data-id="${escapeHtml(c.id || '')}">🗑️</button>` : ''}</span>
+    </div>
+    <p class="chat-body">${escapeHtml(c.text)}</p>
+  </div>`;
+}
+
 function renderTavern(panel) {
   if (!panel) return;
-  const chats = [...state.chat].slice(-40).reverse();
+  const chats = [...state.chat].reverse();
   const ranks = state.leaderboard.slice(0, 10);
-  panel.innerHTML = `<div class="section-heading"><div><span class="eyebrow">RTDB TAVERN</span><h2>🍺 英雄榜與酒館攻略留言板</h2></div>
-    <span class="status-pill online">${state.firebase?.rtdb ? 'RTDB LIVE' : 'LOCAL'}</span></div>
+  panel.innerHTML = `<div class="section-heading"><div><span class="eyebrow">CLOUD TAVERN</span><h2>🍺 英雄榜與永久攻略留言板</h2></div>
+    <span class="status-pill online">共 ${chats.length} 則紀錄</span></div>
     <div class="town-card-grid">
       <article class="feature-card">
         <h3>🏆 全校迷宮英雄榜（Top 10）</h3>
-        ${ranks.length ? ranks.map((r, i) => `<div class="stat-line"><span>#${i + 1} ${r.prestige ? '⭐'.repeat(r.prestige) : ''}${escapeHtml(r.class || '')} ${escapeHtml(r.name)}</span><b>${r.floor || 0}F (LV.${r.level || 1})</b></div>`).join('') : '<p class="muted">尚無雲端排行紀錄，成為第一位通關者吧！</p>'}
+        ${ranks.length ? ranks.map((r, i) => `<div class="stat-line" style="margin-bottom:6px"><span>#${i + 1} ${r.prestige ? '⭐'.repeat(r.prestige) : ''}${escapeHtml(r.class || '')} ${escapeHtml(r.name)}</span><b>${r.floor || 0}F (LV.${r.level || 1})</b></div>`).join('') : '<p class="muted">尚無雲端排行紀錄，成為第一位通關者吧！</p>'}
       </article>
       <article class="feature-card">
-        <h3>💬 攻略留言板（限 30 字）</h3>
-        <div class="chat-box">${chats.length ? chats.map((c) => `
-          <div class="chat-line"><b>${c.prestige ? `[⭐${c.prestige}] ` : ''}${escapeHtml(c.class || '')} ${escapeHtml(c.name || '同學')} (LV${c.level || 1})</b>
-          <p>${escapeHtml(c.text)}</p>${state.teacher ? `<button class="ghost-button delete-chat" data-id="${c.id}">🗑️ 刪除</button>` : ''}</div>`).join('') : '<p class="muted">尚未有留言，分享你的 BOSS 攻略吧！</p>'}
-        </div>
-        <div class="chat-compose" style="margin-top:8px;display:flex;gap:8px">
-          <input id="chatInput" maxlength="30" placeholder="輸入 30 字內攻略心得…" />
+        <h3>💬 攻略留言板（永久保存・顯示發言人與時間）</h3>
+        <div class="chat-box">${chats.length ? chats.map((c) => renderChatEntryHtml(c, true)).join('') : '<p class="muted">尚未有留言，分享你的 BOSS 攻略吧！</p>'}</div>
+        <div class="chat-compose" style="margin-top:10px;display:flex;gap:8px">
+          <input id="chatInput" maxlength="40" placeholder="輸入留言心得（最多 40 字）…" style="flex:1;background:#071522;border:2px solid #2a506d;color:#eff8ff;padding:8px" />
           <button id="chatSendBtn" class="primary-button">送出</button>
         </div>
       </article>
@@ -772,19 +994,19 @@ function renderTavern(panel) {
 function renderSideChat() {
   const box = $('#sideChat');
   if (!box) return;
-  const recent = [...state.chat].slice(-12).reverse();
+  const recent = [...state.chat].slice(-30).reverse();
   box.innerHTML = recent.length
-    ? recent.map((c) => `<div class="chat-line"><b>${escapeHtml(c.name || '同學')}:</b> <span>${escapeHtml(c.text)}</span></div>`).join('')
-    : '<p class="muted">尚無即時留言</p>';
+    ? recent.map((c) => renderChatEntryHtml(c, false)).join('')
+    : '<p class="muted">尚無留言紀錄</p>';
 }
 
 async function sendChatMessage(inputSelector) {
   const inp = $(inputSelector);
   if (!inp || !state.player) return;
-  const txt = inp.value.trim().slice(0, 30);
+  const txt = inp.value.trim().slice(0, 40);
   if (!txt) return;
-  if (Date.now() - (state.lastChatAt || 0) < 15000 && !state.teacher) {
-    showToast(tx('發言冷卻中，請稍候再發', 'Please wait before sending again'), 'bad');
+  if (Date.now() - (state.lastChatAt || 0) < 8000 && !state.teacher) {
+    showToast(tx('發言太快，請稍候幾秒', 'Please wait a few seconds'), 'bad');
     return;
   }
   const lower = txt.toLowerCase();
@@ -794,18 +1016,67 @@ async function sendChatMessage(inputSelector) {
   }
   state.lastChatAt = Date.now();
   inp.value = '';
+
+  const nowTs = Date.now();
   const msg = {
-    sid: state.sid, name: state.player.name, class: state.player.class || '',
-    job: state.player.rpg.job || 'LAB', level: state.player.rpg.level || 1,
-    prestige: state.player.rpg.prestige || 0, text: txt, ts: Date.now()
+    id: `msg_${nowTs}_${rand(999)}`,
+    sid: state.sid,
+    name: state.player.name,
+    class: state.player.class || '',
+    job: state.player.rpg.job || 'LAB',
+    level: state.player.rpg.level || 1,
+    prestige: state.player.rpg.prestige || 0,
+    text: txt,
+    ts: nowTs
   };
-  if (state.firebase?.rtdb && state.firebase?.rtdbPush) {
-    try { await state.firebase.rtdbPush(state.firebase.rtdbRef(state.firebase.rtdb, 'lobbyChat/messages'), msg); return; } catch (e) {}
-  }
-  state.chat.push({ id: 'local_' + Date.now(), ...msg });
-  localStorage.setItem('hoyu.chat', JSON.stringify(state.chat.slice(-40)));
+
+  state.chat = mergeChats(state.chat, [msg]);
+  persistChatLocal();
   renderSideChat();
   if (state.view === 'town' && state.activeFacility === 'tavern') renderTavern($('#townPanel'));
+
+  // 雙重永久寫入：同時存入 RTDB 與 Firestore meta/rpgChat！
+  if (state.firebase?.rtdb && state.firebase?.rtdbPush) {
+    try { await state.firebase.rtdbPush(state.firebase.rtdbRef(state.firebase.rtdb, 'lobbyChat/messages'), msg); } catch (e) {}
+  }
+  await syncChatToFirestore();
+}
+
+// 8 格腰帶渲染（拾到的裝備與藥水同框顯示，不足 8 格補齊暗色空格！）
+function renderBelt() {
+  const box = $('#beltSlots');
+  if (!box || !state.player) return;
+  const belt = state.player.rpg.belt || [];
+  const cells = [];
+
+  for (let i = 0; i < 8; i++) {
+    const slot = belt[i];
+    if (!slot) {
+      cells.push(`<div class="belt-slot empty" title="空腰帶格 (${i + 1}/8)"></div>`);
+      continue;
+    }
+    if (slot.kind === 'equip' || slot.slot) {
+      const icon = EQUIP_ICON[slot.slot] || '📦';
+      const rCls = slot.rarity === 'gold' ? 'rarity-gold' : slot.rarity === 'purple' ? 'rarity-purple' : slot.rarity === 'blue' ? 'rarity-blue' : '';
+      cells.push(`
+        <button class="belt-slot ${rCls}" data-belt="${i}" title="${escapeHtml(equipSummary(slot))}（點擊穿戴／管理）">
+          <span>${icon}</span>
+          <span class="slot-lbl">${escapeHtml((slot.shortName || slot.name || '').slice(0, 4))}</span>
+          <span class="slot-tag">Lv${slot.itemLv || 1}</span>
+        </button>
+      `);
+    } else {
+      const meta = ITEMS[slot.type] || { icon: '📦', nameZh: slot.type, nameEn: slot.type };
+      cells.push(`
+        <button class="belt-slot" data-belt="${i}" title="${escapeHtml(tx(meta.nameZh, meta.nameEn))} ×${slot.qty}（點擊使用）">
+          <span>${meta.icon}</span>
+          <span class="slot-lbl">${escapeHtml(tx(meta.nameZh, meta.nameEn))}</span>
+          <span class="slot-tag">×${slot.qty}</span>
+        </button>
+      `);
+    }
+  }
+  box.innerHTML = cells.join('');
 }
 
 async function startRun() {
@@ -816,7 +1087,7 @@ async function startRun() {
   const discount = p.weeklyDiscountWeek !== hkWeek();
   const cost = state.teacher ? 0 : (discount ? 5 : 10);
   if (!state.teacher && state.player.points < cost) {
-    alert(tx(`積分不足（需要 ${cost} P，目前 ${state.player.points} P）！請先回物理／化學自習平台完成課題練習賺取積分。`, `Not enough points (${cost} P required). Earn points on the self-study platform!`));
+    alert(tx(`積分不足（需要 ${cost} P，目前 ${state.player.points} P）！請先回物理／化學自習平台完成課題練習賺取積分。`, `Not enough points (${cost} P required).`));
     return;
   }
   if (!state.teacher) {
@@ -827,7 +1098,7 @@ async function startRun() {
   const st = stats();
   p.hp = st.maxHp;
   p.mp = st.maxMp;
-  await cloudSave(); // 第 1 次 Firestore 寫入（入場扣分）
+  await cloudSave();
 
   createDungeon(state.selectedFloor || 1);
   enterDungeonView();
@@ -886,17 +1157,12 @@ function createDungeon(floor) {
     }
   }
 
-  // 回城傳送陣放在樓梯旁邊 1 格，讓玩家自由選擇下一層或回城結算
   let portalX = end.x + 1, portalY = end.y;
-  if (grid[portalY]?.[portalX] !== 1) { grid[end.y][ Math.max(1, end.x - 1)] = 1; portalX = Math.max(1, end.x - 1); }
-
-  const prevGold = state.dungeon?.runGold || 0;
-  const prevExp = state.dungeon?.runExp || 0;
-  const prevKills = state.dungeon?.runKills || 0;
-  const prevLoot = state.dungeon?.loot || [];
+  if (grid[portalY]?.[portalX] !== 1) { grid[end.y][Math.max(1, end.x - 1)] = 1; portalX = Math.max(1, end.x - 1); }
 
   state.dungeon = {
     floor, size, grid,
+    zoomOut: state.dungeon?.zoomOut || false,
     player: { x: start.x, y: start.y },
     enemies,
     tiles: {
@@ -905,7 +1171,9 @@ function createDungeon(floor) {
     },
     discovered: new Set(),
     cooldowns: {},
-    runGold: prevGold, runExp: prevExp, runKills: prevKills, loot: prevLoot,
+    runGold: state.dungeon?.runGold || 0,
+    runExp: state.dungeon?.runExp || 0,
+    runKills: state.dungeon?.runKills || 0,
     bossDefeated: false
   };
   revealAround(start.x, start.y);
@@ -915,8 +1183,8 @@ function createDungeon(floor) {
 function revealAround(cx, cy) {
   const d = state.dungeon;
   if (!d) return;
-  for (let y = Math.max(0, cy - 3); y <= Math.min(d.size - 1, cy + 3); y++) {
-    for (let x = Math.max(0, cx - 3); x <= Math.min(d.size - 1, cx + 3); x++) {
+  for (let y = Math.max(0, cy - 4); y <= Math.min(d.size - 1, cy + 4); y++) {
+    for (let x = Math.max(0, cx - 4); x <= Math.min(d.size - 1, cx + 4); x++) {
       d.discovered.add(`${x},${y}`);
     }
   }
@@ -924,7 +1192,7 @@ function revealAround(cx, cy) {
 
 function renderDungeon() {
   if (!state.dungeon) return;
-  renderDungeonAnimated(state, zoneFor, BOSSES, tx);
+  renderDungeonAnimated(state, zoneFor, BOSSES, tx, stats);
 }
 
 function skillButtons() {
@@ -939,17 +1207,6 @@ function skillButtons() {
   }).join('');
 }
 
-function renderBelt() {
-  const box = $('#beltSlots');
-  if (!box || !state.player) return;
-  const belt = state.player.rpg.belt || [];
-  box.innerHTML = belt.map((b, i) => {
-    const meta = ITEMS[b.type];
-    if (!meta || b.qty <= 0) return '';
-    return `<button class="ghost-button belt-item" data-belt="${i}">${meta.icon} ${tx(meta.nameZh, meta.nameEn)} ×${b.qty}</button>`;
-  }).join('') || `<span class="muted">${tx('腰帶空空如也', 'Belt empty')}</span>`;
-}
-
 function askQuiz(kind, onCorrect, onWrong = () => {}) {
   const subjects = state.player.rpg.enrolledSubjects || ['PHY', 'CHEM'];
   const pool = state.quizData.filter((q) => subjects.includes(q.subject));
@@ -960,6 +1217,7 @@ function askQuiz(kind, onCorrect, onWrong = () => {}) {
   })));
 
   state.pending = { q, opts, onCorrect, onWrong };
+  ensureCustomModal().classList.add('hidden');
   $('#modalLayer')?.classList.remove('hidden');
   $('#quizModal')?.classList.remove('hidden');
   $('#storyModal')?.classList.add('hidden');
@@ -1019,7 +1277,7 @@ function move(dir) {
     d.player.x = nx; d.player.y = ny;
     revealAround(nx, ny);
     if (d.tiles.portal.active && nx === d.tiles.portal.x && ny === d.tiles.portal.y) {
-      openConfirm(tx('💠 回城傳送陣', 'Return Gate'), tx('確定全額結算本趟金幣、經驗與裝備並安全回城存檔？', 'Settle all gold, EXP and loot and return to town?'), () => settleRun(false));
+      openConfirm(tx('💠 回城傳送陣', 'Return Gate'), tx('確定全額結算本趟金幣、經驗與腰帶戰利品並安全回城存檔？', 'Settle all gold, EXP and loot and return to town?'), () => settleRun(false));
       renderDungeon();
       return;
     }
@@ -1051,7 +1309,6 @@ function attackEnemy(enemy, isBoss) {
     renderDungeon();
   };
 
-  // 方案 A：BOSS 戰每次攻擊或觸發爆擊追擊時彈題；普通小怪普攻免答題直接揮刀！
   if (isBoss || isCrit) {
     askQuiz('attack', () => execHit(isCrit ? 1.65 : 1.1, isCrit ? '⚡ 爆擊共鳴' : '精準直擊'), () => execHit(0.55, '偏折輕傷'));
   } else {
@@ -1086,7 +1343,7 @@ function useSkill(skillId) {
       }
     } else {
       const range = job === 'WARRIOR' ? 2 : 4;
-      let targets = state.dungeon.enemies.filter((e) => Math.abs(e.x - state.dungeon.player.x) <= range && Math.abs(e.y - state.dungeon.player.y) <= range);
+      const targets = state.dungeon.enemies.filter((e) => Math.abs(e.x - state.dungeon.player.x) <= range && Math.abs(e.y - state.dungeon.player.y) <= range);
       if (!targets.length && state.dungeon.enemies.length) {
         showToast(tx('射程內沒有敵人！', 'No enemy in range!'), 'bad');
         p.mp += skill[4];
@@ -1112,6 +1369,24 @@ function useSkill(skillId) {
   askQuiz('skill', () => runSkill(true), () => runSkill(false));
 }
 
+// 拾獲裝備直接放入 8 格腰帶！
+function putLootIntoBelt(drop) {
+  const p = state.player.rpg;
+  const equipEntry = { ...drop, kind: 'equip', lootedInRun: true };
+  if (p.belt.length < 8) {
+    p.belt.push(equipEntry);
+    log(tx(`🎒 拾獲【${drop.name}】已放入腰帶（點擊腰帶格可立即穿戴）！`, `Looted ${drop.name} into Belt!`), 'gold');
+    showToast(tx(`🎁 拾獲入腰帶：${drop.name}`, `Belt +1: ${drop.name}`), 'loot');
+  } else {
+    p.inventory = p.inventory || [];
+    equipEntry.inOverflow = true;
+    p.inventory.push(equipEntry);
+    log(tx(`📦 腰帶已滿 8 格！【${drop.name}】已暫存戰利品袋（點右側「裝備」可替換）。`, `Belt full! Stored in bag.`), 'gold');
+    showToast(tx(`📦 腰帶已滿，暫存背包：${drop.name}`, `Bag +1: ${drop.name}`), 'loot');
+  }
+  renderBelt();
+}
+
 function dealDamage(enemy, dmg, label) {
   enemy.hp -= dmg;
   const isCrit = label.includes('爆擊');
@@ -1131,10 +1406,9 @@ function dealDamage(enemy, dmg, label) {
     state.player.rpg.exp += expGain;
     levelUp();
 
-    if (Math.random() < 0.22 || isBoss) {
+    if (Math.random() < 0.28 || isBoss) {
       const drop = generateEquipment(d.floor, isBoss);
-      d.loot.push(drop);
-      showToast(tx(`🎁 獲得裝備：${drop.name}`, `Loot: ${drop.name}`), 'loot');
+      putLootIntoBelt(drop);
     } else {
       showToast(`+${goldGain} G`, 'loot');
     }
@@ -1146,23 +1420,31 @@ function dealDamage(enemy, dmg, label) {
       state.player.rpg.statsRecord.bossKills = (state.player.rpg.statsRecord.bossKills || 0) + 1;
       state.player.rpg.highestClearedFloor = Math.max(state.player.rpg.highestClearedFloor || 0, d.floor);
       state.player.rpg.maxUnlockedFloor = Math.min(100, Math.max(state.player.rpg.maxUnlockedFloor || 1, d.floor));
-      showStory(tx(`🏆 ${d.floor}F 首領突破！`, `${d.floor}F Boss Cleared!`), tx('首領已被擊潰！中央已開啟「下一層樓梯」與「💠回城結算傳送陣」，該層永久傳送點已解鎖！', 'Stairs and Return Gate unlocked!'));
+      showStory(tx(`🏆 ${d.floor}F 首領突破！`, `${d.floor}F Boss Cleared!`), tx('首領已被擊潰！戰利品已放入你的腰帶，中央已開啟「下一層樓梯」與「💠回城結算傳送陣」！', 'Boss defeated! Stairs and Return Gate unlocked!'));
     }
   }
 }
 
 function generateEquipment(floor, isBoss) {
   const prefixes = ['超導的', '流線型的', '共價鍵合的', '同位素的', '絕熱的', '催化之'];
-  const isWeapon = Math.random() < 0.55;
-  const rarityMult = isBoss ? 1.55 : (Math.random() < 0.3 ? 1.25 : 1.0);
-  const tag = rarityMult > 1.5 ? '【稀有】' : rarityMult > 1.1 ? '【精良】' : '';
-  if (isWeapon) {
+  const roll = Math.random();
+  const rarity = isBoss ? (roll < 0.2 ? 'gold' : 'purple') : (roll < 0.35 ? 'blue' : 'white');
+  const rarityMult = rarity === 'gold' ? 2.0 : rarity === 'purple' ? 1.55 : rarity === 'blue' ? 1.25 : 1.0;
+  const tag = rarity === 'gold' ? '【傳說】' : rarity === 'purple' ? '【稀有】' : rarity === 'blue' ? '【精良】' : '';
+
+  const slotRoll = Math.random();
+  if (slotRoll < 0.45) {
     const atk = Math.round((8 + floor * 3.5) * rarityMult);
-    return { slot: 'weapon', name: `${tag}${pick(prefixes)}研究兵裝 Lv.${floor}`, itemLv: floor, enhanceLv: 0, stats: { atk } };
+    return { slot: 'weapon', rarity, shortName: '兵裝', name: `${tag}${pick(prefixes)}研究兵裝 Lv.${floor}`, itemLv: floor, enhanceLv: 0, stats: { atk } };
   }
-  const def = Math.round((4 + floor * 1.8) * rarityMult);
-  const hp = Math.round((25 + floor * 12) * rarityMult);
-  return { slot: 'armor', name: `${tag}${pick(prefixes)}防護戰甲 Lv.${floor}`, itemLv: floor, enhanceLv: 0, stats: { def, hp } };
+  if (slotRoll < 0.82) {
+    const def = Math.round((4 + floor * 1.8) * rarityMult);
+    const hp = Math.round((25 + floor * 12) * rarityMult);
+    return { slot: 'armor', rarity, shortName: '戰甲', name: `${tag}${pick(prefixes)}防護戰甲 Lv.${floor}`, itemLv: floor, enhanceLv: 0, stats: { def, hp } };
+  }
+  const atk = Math.round((4 + floor * 1.5) * rarityMult);
+  const mp = Math.round((8 + floor * 2) * rarityMult);
+  return { slot: 'accessory', rarity, shortName: '指環', name: `${tag}${pick(prefixes)}能量指環 Lv.${floor}`, itemLv: floor, enhanceLv: 0, stats: { atk, mp } };
 }
 
 function levelUp() {
@@ -1175,7 +1457,7 @@ function levelUp() {
     const st = stats();
     p.hp = st.maxHp;
     p.mp = st.maxMp;
-    log(tx(`🎉 升級！達到 LV ${p.level}（獲得 2 點自由配點）！`, `🎉 Level Up! LV ${p.level}!`), 'gold');
+    log(tx(`🎉 升級！達到 LV ${p.level}（獲得 2 點配點，可點右側「配點」立即強化）！`, `🎉 Level Up! LV ${p.level}!`), 'gold');
   }
 }
 
@@ -1221,9 +1503,10 @@ function enemyTurn() {
 
   p.mp = Math.min(st.maxMp, (p.mp ?? st.maxMp) + Math.max(1, Math.floor(st.spr * 0.15)));
   if (p.hp <= 0) {
-    const rev = (p.belt || []).find((x) => x.type === 'revive' && x.qty > 0);
-    if (rev) {
-      rev.qty--;
+    const revIdx = (p.belt || []).findIndex((x) => x.kind === 'item' && x.type === 'revive' && x.qty > 0);
+    if (revIdx >= 0) {
+      p.belt[revIdx].qty--;
+      if (p.belt[revIdx].qty <= 0) p.belt.splice(revIdx, 1);
       p.hp = st.maxHp;
       log(tx('✚ 薛丁格復活十字架發動！滿血復活！', '✚ Schrodinger Cross activated!'), 'gold');
     } else {
@@ -1239,27 +1522,29 @@ async function settleRun(died = false) {
   const earnedGold = died ? Math.floor(d.runGold * 0.5) : d.runGold;
   state.player.gold = (Number(state.player.gold) || 0) + earnedGold;
 
-  if (!died && d.loot?.length) {
-    d.loot.forEach((item) => {
-      const cur = p.equipment[item.slot];
-      const curScore = (cur?.stats?.atk || 0) + (cur?.stats?.def || 0);
-      const newScore = (item.stats?.atk || 0) + (item.stats?.def || 0);
-      if (!cur || newScore > curScore) p.equipment[item.slot] = item;
-    });
+  if (died) {
+    // 死亡懲罰：身上已穿戴裝備 100% 保留；僅本趟腰帶內尚未穿戴的戰利品消失
+    p.belt = (p.belt || []).filter((x) => !x.lootedInRun);
+    p.inventory = (p.inventory || []).filter((x) => !x.inOverflow);
+  } else {
+    // 安全回城：保留所有拾獲裝備並清除本局標記
+    p.belt = (p.belt || []).map((x) => { const copy = { ...x }; delete copy.lootedInRun; return copy; });
+    p.inventory = (p.inventory || []).map((x) => { const copy = { ...x }; delete copy.lootedInRun; delete copy.inOverflow; return copy; });
+    p.highestClearedFloor = Math.max(p.highestClearedFloor || 0, d.floor);
   }
-  if (!died) p.highestClearedFloor = Math.max(p.highestClearedFloor || 0, d.floor);
 
   const st = stats();
   p.hp = st.maxHp;
   p.mp = st.maxMp;
+  p.shield = 0;
   state.dungeon = null;
-  await cloudSave(); // 第 2 次 Firestore 寫入（結算離場）
+  await cloudSave();
   showTown();
   showStory(
     died ? tx('⚠️ 實驗體力耗盡撤離', 'Expedition Failed') : tx('💠 安全回城結算完成', 'Returned Safely'),
     died
-      ? tx(`你的等級與身上裝備 100% 保留！本趟未結算金幣折半帶回 +${earnedGold} G。整備後再挑戰吧！`, `Level & gear kept! Recovered +${earnedGold} G.`)
-      : tx(`成功帶回 +${earnedGold} G、+${d.runExp} EXP，並已自動換上本趟最強戰利品並完成雲端存檔！`, `Settled +${earnedGold} G and +${d.runExp} EXP!`)
+      ? tx(`你的等級與身上已穿戴裝備 100% 保留！本趟未結算金幣折半帶回 +${earnedGold} G。`, `Level & equipped gear kept! Recovered +${earnedGold} G.`)
+      : tx(`成功帶回 +${earnedGold} G、+${d.runExp} EXP 及腰帶內所有戰利品裝備，已完成雲端存檔！`, `Settled +${earnedGold} G, +${d.runExp} EXP and all belt loot!`)
   );
 }
 
@@ -1271,14 +1556,35 @@ async function winRun() {
 }
 
 function useBelt(index) {
-  const it = state.player?.rpg?.belt?.[index];
-  if (!it || it.qty < 1) return;
+  const slot = state.player?.rpg?.belt?.[index];
+  if (!slot) return;
+
+  // 若點擊的是腰帶內的「裝備」，直接打開換裝管理視窗或穿戴！
+  if (slot.kind === 'equip' || slot.slot) {
+    openQuickEquipModal();
+    return;
+  }
+
+  if (state.view !== 'dungeon') {
+    showToast(tx('消耗品請在迷宮探索中使用', 'Use potions inside the dungeon'), 'bad');
+    return;
+  }
   const st = stats();
   const p = state.player.rpg;
-  if (it.type === 'hp') { p.hp = Math.min(st.maxHp, p.hp + Math.floor(st.maxHp * ITEMS.hp.heal)); floatText(state.dungeon.player.x, state.dungeon.player.y, '+HP', 'heal'); }
-  if (it.type === 'mp') { p.mp = Math.min(st.maxMp, p.mp + Math.floor(st.maxMp * ITEMS.mp.heal)); floatText(state.dungeon.player.x, state.dungeon.player.y, '+MP', 'heal'); }
-  if (it.type === 'escape') { it.qty--; settleRun(false); return; }
-  it.qty--;
+  if (slot.type === 'hp') {
+    p.hp = Math.min(st.maxHp, p.hp + Math.floor(st.maxHp * ITEMS.hp.heal));
+    floatText(state.dungeon.player.x, state.dungeon.player.y, '+HP', 'heal');
+  } else if (slot.type === 'mp') {
+    p.mp = Math.min(st.maxMp, p.mp + Math.floor(st.maxMp * ITEMS.mp.heal));
+    floatText(state.dungeon.player.x, state.dungeon.player.y, '+MP', 'heal');
+  } else if (slot.type === 'escape') {
+    slot.qty--;
+    if (slot.qty <= 0) p.belt.splice(index, 1);
+    settleRun(false);
+    return;
+  }
+  slot.qty--;
+  if (slot.qty <= 0) p.belt.splice(index, 1);
   renderAll();
   renderDungeon();
 }
@@ -1296,19 +1602,73 @@ function bindEvents() {
   $('#storyClose')?.addEventListener('click', closeModals);
   $('#confirmYes')?.addEventListener('click', () => { const fn = state.confirmYes; closeModals(); if (fn) fn(); });
   $('#confirmNo')?.addEventListener('click', () => { const fn = state.confirmNo; closeModals(); if (fn) fn(); });
+
+  // 迷宮內操作按鈕綁定：視角切換、即時配點、即時換裝、留言送出
+  $('#mapButton')?.addEventListener('click', () => {
+    if (!state.dungeon) return;
+    state.dungeon.zoomOut = !state.dungeon.zoomOut;
+    renderDungeon();
+  });
+  $('#quickStat')?.addEventListener('click', openQuickStatModal);
+  $('#quickEquip')?.addEventListener('click', openQuickEquipModal);
   $('#townButton')?.addEventListener('click', () => {
     openConfirm(tx('撤退確認', 'Retreat?'), tx('未踩上回城傳送陣直接撤退會視為放棄本趟一半金幣，確定離開？', 'Leaving without a portal halves unsettled run gold. Leave?'), () => settleRun(true));
   });
   $('#sideChatSend')?.addEventListener('click', () => sendChatMessage('#sideChatInput'));
+  $('#sideChatInput')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') sendChatMessage('#sideChatInput'); });
 
   document.addEventListener('change', (e) => {
     if (e.target.id === 'floorSelect') state.selectedFloor = Number(e.target.value) || 1;
     if (e.target.id === 'loginLang') { state.lang = e.target.value; updateI18n(); }
   });
 
+  document.addEventListener('keydown', (e) => {
+    if (e.target.id === 'chatInput' && e.key === 'Enter') { sendChatMessage('#chatInput'); return; }
+    if (state.view !== 'dungeon' || !$('#modalLayer')?.classList.contains('hidden')) return;
+    if (['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) return;
+    if (e.key === 'm' || e.key === 'M') { state.dungeon.zoomOut = !state.dungeon.zoomOut; renderDungeon(); return; }
+    const keyMap = { ArrowUp: 'up', w: 'up', W: 'up', ArrowDown: 'down', s: 'down', S: 'down', ArrowLeft: 'left', a: 'left', A: 'left', ArrowRight: 'right', d: 'right', D: 'right', ' ': 'wait' };
+    if (keyMap[e.key]) { e.preventDefault(); move(keyMap[e.key]); }
+    if (['1', '2', '3', '4'].includes(e.key)) {
+      const sk = state.player?.rpg?.equippedSkills?.[Number(e.key) - 1];
+      if (sk) useSkill(sk);
+    }
+  });
+
   document.addEventListener('click', async (e) => {
     const tEl = e.target.closest('button');
     if (!tEl) return;
+
+    if (tEl.classList.contains('close-custom-modal')) { closeModals(); return; }
+    if (tEl.id === 'townManageEquip') { openQuickEquipModal(); return; }
+
+    if (tEl.classList.contains('modal-add-stat')) {
+      const k = tEl.dataset.stat, p = state.player.rpg;
+      if (p.unspentStatPoints > 0) {
+        const oldMax = stats().maxHp;
+        p.baseStats[k]++;
+        p.unspentStatPoints--;
+        const newMax = stats().maxHp;
+        if (newMax > oldMax) p.hp = (p.hp ?? oldMax) + (newMax - oldMax);
+        saveLocal();
+        renderAll();
+        openQuickStatModal();
+      }
+      return;
+    }
+
+    if (tEl.classList.contains('equip-from-bag')) {
+      equipFromSource(tEl.dataset.source, Number(tEl.dataset.idx));
+      openQuickEquipModal();
+      return;
+    }
+
+    if (tEl.classList.contains('drop-from-bag')) {
+      const source = tEl.dataset.source, idx = Number(tEl.dataset.idx);
+      const list = source === 'belt' ? state.player.rpg.belt : state.player.rpg.inventory;
+      if (list?.[idx]) { list.splice(idx, 1); saveLocal(); renderAll(); openQuickEquipModal(); }
+      return;
+    }
 
     if (tEl.dataset.facility) {
       state.activeFacility = tEl.dataset.facility;
@@ -1317,25 +1677,21 @@ function bindEvents() {
       return;
     }
     if (tEl.classList.contains('choose-job')) {
-      const job = tEl.dataset.job;
-      const p = state.player.rpg;
+      const job = tEl.dataset.job, p = state.player.rpg;
       p.job = job;
       p.baseStats = { ...JOBS[job].stats };
       const firstSkill = SKILLS[job][0][0];
       p.unlockedSkills = [firstSkill];
       p.equippedSkills = [firstSkill, null, null, null];
       const st = stats(); p.hp = st.maxHp; p.mp = st.maxMp;
-      await cloudSave();
-      renderAll();
-      return;
+      await cloudSave(); renderAll(); return;
     }
     if (tEl.id === 'startRunButton') { startRun(); return; }
     if (tEl.id === 'prestigeButton') {
       const p = state.player.rpg;
       p.prestige = (p.prestige || 0) + 1;
       p.level = 1; p.exp = 0; p.unspentStatPoints = 0;
-      await cloudSave();
-      renderAll();
+      await cloudSave(); renderAll();
       showToast(tx(`🎓 恭喜完成第 ${p.prestige} 次博士轉生！全能力永久 +10%！`, 'Prestige Up!'), 'loot');
       return;
     }
@@ -1362,20 +1718,22 @@ function bindEvents() {
     }
     if (tEl.classList.contains('buy-item')) {
       const type = tEl.dataset.type, item = ITEMS[type];
-      const totalBelt = (state.player.rpg.belt || []).reduce((a, b) => a + b.qty, 0);
-      if (totalBelt >= 8) { showToast(tx('隨身腰帶已滿 8 件上限！', 'Belt full (max 8)!'), 'bad'); return; }
+      const belt = state.player.rpg.belt;
+      const existing = belt.find((x) => x.kind === 'item' && x.type === type);
+      if (!existing && belt.length >= 8) { showToast(tx('腰帶 8 格已滿！請先整理裝備或藥水。', '8 Belt slots full!'), 'bad'); return; }
       if (state.player.gold < item.cost) { showToast(tx('金幣不足！', 'Not enough Gold!'), 'bad'); return; }
       state.player.gold -= item.cost;
-      const slot = state.player.rpg.belt.find((x) => x.type === type);
-      if (slot) slot.qty++; else state.player.rpg.belt.push({ type, qty: 1 });
+      if (existing) existing.qty++; else belt.push({ kind: 'item', type, qty: 1 });
       await cloudSave(); renderAll(); showToast(tx(`已購買 ${item.nameZh}`, 'Purchased!'), 'loot'); return;
     }
     if (tEl.classList.contains('buy-revive')) {
+      const belt = state.player.rpg.belt;
+      const existing = belt.find((x) => x.kind === 'item' && x.type === 'revive');
+      if (!existing && belt.length >= 8) { showToast(tx('腰帶 8 格已滿！', 'Belt full!'), 'bad'); return; }
       if (!state.teacher && state.player.points < 15) { showToast(tx('自習積分不足 15 P！', 'Need 15 P!'), 'bad'); return; }
       if (!state.teacher) state.player.points -= 15;
-      const slot = state.player.rpg.belt.find((x) => x.type === 'revive');
-      if (slot) slot.qty++; else state.player.rpg.belt.push({ type: 'revive', qty: 1 });
-      await cloudSave(); renderAll(); showToast(tx('已兌換薛丁格復活十字架！', 'Revive Cross obtained!'), 'loot'); return;
+      if (existing) existing.qty++; else belt.push({ kind: 'item', type: 'revive', qty: 1 });
+      await cloudSave(); renderAll(); showToast(tx('已兌換復活十字架！', 'Revive Cross obtained!'), 'loot'); return;
     }
     if (tEl.classList.contains('reset-points')) {
       if (!state.teacher && state.player.points < 15) { showToast(tx('自習積分不足 15 P！', 'Need 15 P!'), 'bad'); return; }
@@ -1393,12 +1751,14 @@ function bindEvents() {
       if (!state.teacher) state.player.points -= 150;
       const names = { WARRIOR: '【傳說】阿基米德槓桿巨劍', RANGER: '【傳說】麥克斯韋分光神弓', MAGE: '【傳說】門捷列夫週期表聖典' };
       const lv = Math.max(20, state.player.rpg.level);
-      state.player.rpg.equipment.weapon = { slot: 'weapon', name: names[state.player.rpg.job || 'WARRIOR'], itemLv: lv, enhanceLv: 0, stats: { atk: Math.round((8 + lv * 3.5) * 2.0) } };
-      await cloudSave(); renderAll(); showToast(tx('👑 獲得金色傳說武器！', 'Legendary Weapon obtained!'), 'loot'); return;
+      const legItem = { kind: 'equip', slot: 'weapon', rarity: 'gold', shortName: '傳說', name: names[state.player.rpg.job || 'WARRIOR'], itemLv: lv, enhanceLv: 0, stats: { atk: Math.round((8 + lv * 3.5) * 2.0) } };
+      if (state.player.rpg.belt.length < 8) state.player.rpg.belt.push(legItem);
+      else state.player.rpg.equipment.weapon = legItem;
+      await cloudSave(); renderAll(); showToast(tx('👑 獲得金色傳說武器（已放入腰帶/裝備）！', 'Legendary Weapon obtained!'), 'loot'); return;
     }
     if (tEl.classList.contains('enhance-item')) {
       const p = state.player.rpg;
-      if (!p.equipment.weapon) p.equipment.weapon = { slot: 'weapon', name: '基礎研究兵裝', itemLv: 1, enhanceLv: 0, stats: { atk: 12 } };
+      if (!p.equipment.weapon) p.equipment.weapon = { slot: 'weapon', rarity: 'white', shortName: '兵裝', name: '基礎研究兵裝', itemLv: 1, enhanceLv: 0, stats: { atk: 12 } };
       const w = p.equipment.weapon;
       if ((w.enhanceLv || 0) >= 10) { showToast(tx('已達最高 +10 強化！', 'Max +10 reached!'), 'loot'); return; }
       const cost = 100 + (w.enhanceLv || 0) * 120;
@@ -1410,8 +1770,17 @@ function bindEvents() {
       await cloudSave(); renderAll(); return;
     }
     if (tEl.id === 'chatSendBtn') { sendChatMessage('#chatInput'); return; }
-    if (tEl.classList.contains('delete-chat') && state.teacher && state.firebase?.rtdbRemove) {
-      await state.firebase.rtdbRemove(state.firebase.rtdbRef(state.firebase.rtdb, `lobbyChat/messages/${tEl.dataset.id}`));
+    if (tEl.classList.contains('delete-chat') && state.teacher) {
+      const targetId = tEl.dataset.id;
+      const targetTs = Number(tEl.dataset.ts) || 0;
+      state.chat = state.chat.filter((c) => String(c.id) !== String(targetId) && (!targetTs || c.ts !== targetTs));
+      persistChatLocal();
+      if (state.firebase?.rtdb && state.firebase?.rtdbRemove && targetId && !targetId.startsWith('msg_')) {
+        try { await state.firebase.rtdbRemove(state.firebase.rtdbRef(state.firebase.rtdb, `lobbyChat/messages/${targetId}`)); } catch (e) {}
+      }
+      await syncChatToFirestore();
+      renderSideChat();
+      renderTavern($('#townPanel'));
       return;
     }
     if (tEl.dataset.move) { move(tEl.dataset.move); return; }
@@ -1422,26 +1791,15 @@ function bindEvents() {
       finishQuiz(Boolean(chosen?.correct), false);
     }
   });
-
-  document.addEventListener('keydown', (e) => {
-    if (state.view !== 'dungeon' || !$('#modalLayer')?.classList.contains('hidden')) return;
-    if (['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) return;
-    const keyMap = { ArrowUp: 'up', w: 'up', W: 'up', ArrowDown: 'down', s: 'down', S: 'down', ArrowLeft: 'left', a: 'left', A: 'left', ArrowRight: 'right', d: 'right', D: 'right', ' ': 'wait' };
-    if (keyMap[e.key]) { e.preventDefault(); move(keyMap[e.key]); }
-    if (['1', '2', '3', '4'].includes(e.key)) {
-      const sk = state.player?.rpg?.equippedSkills?.[Number(e.key) - 1];
-      if (sk) useSkill(sk);
-    }
-  });
 }
 
 (async function init() {
   preloadAssets();
-  attachVisualEngine(state, zoneFor, BOSSES, tx);
+  attachVisualEngine(state, zoneFor, BOSSES, tx, stats);
   updateI18n();
   bindEvents();
+  renderSideChat();
 
-  // 支援網址帶入 ?sid=s23070012 自動填寫學號
   const params = new URLSearchParams(location.search);
   const urlSid = params.get('sid') || localStorage.getItem('hoyu.lastSid') || '';
   if (urlSid && $('#studentIdInput')) $('#studentIdInput').value = urlSid;
