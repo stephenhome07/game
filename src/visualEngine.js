@@ -1,9 +1,10 @@
-// src/visualEngine.js — 自動智能去背 + 60FPS 動態渲染引擎
+// src/visualEngine.js — 9x9 大特寫鏡頭 + 角色腳下 HP/MP 雙能量條 + 智能去背與 60FPS 動畫引擎
 
 const cellCache = new Map();
 const trackers = new Map();
 const fxList = [];
 let loopStarted = false;
+let styleInjected = false;
 let engineRefs = null;
 
 const HERO_COL = { WARRIOR: 0, RANGER: 1, MAGE: 2 };
@@ -12,6 +13,45 @@ const MOB_INDEX = {
   '試管毒菇': 3, '磁鐵魔偶': 4, '量子阿米巴': 5
 };
 const FLYING_KEYWORDS = ['蝙蝠', '阿米巴', '棱鏡', '蝠', '魔人', '熾天使', '惡魔', '死神', '金龍', '魔神'];
+
+// 自動注入放大畫布、8 格腰帶空格、留言時間與迷宮彈窗樣式（免手動改 styles.css）
+function injectEnhancementStyles() {
+  if (styleInjected) return;
+  styleInjected = true;
+  const st = document.createElement('style');
+  st.textContent = `
+    .dungeon-layout { grid-template-columns: minmax(0, 1fr) 310px !important; align-items: start; }
+    .dungeon-stage { padding: 8px !important; }
+    .dungeon-stage canvas { width: min(100%, 760px) !important; height: auto !important; border-radius: 4px; }
+    .belt-slots { display: grid !important; grid-template-columns: repeat(4, 1fr) !important; gap: 8px !important; margin-top: 8px; }
+    .belt-slot {
+      aspect-ratio: 1; border: 2px solid #2a506d; background: #071522; border-radius: 4px;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      position: relative; font-size: 24px; cursor: pointer; padding: 2px; transition: .15s;
+    }
+    .belt-slot:hover:not(.empty) { border-color: #50e0e1; transform: translateY(-1px); background: #0d2438; }
+    .belt-slot.empty { border: 2px dashed rgba(42, 80, 109, 0.55); background: rgba(5, 12, 22, 0.55); cursor: default; }
+    .belt-slot.empty::after { content: ''; width: 8px; height: 8px; border-radius: 50%; background: rgba(141, 170, 193, 0.14); }
+    .belt-slot.rarity-blue { border-color: #38bdf8; box-shadow: inset 0 0 8px rgba(56, 189, 248, 0.28); }
+    .belt-slot.rarity-purple { border-color: #c084fc; box-shadow: inset 0 0 10px rgba(192, 132, 252, 0.35); }
+    .belt-slot.rarity-gold { border-color: #ffc857; box-shadow: inset 0 0 12px rgba(255, 200, 87, 0.45); }
+    .belt-slot .slot-tag { position: absolute; bottom: 2px; right: 4px; font: 9px 'Press Start 2P', monospace; color: #ffc857; text-shadow: 1px 1px 0 #000; }
+    .belt-slot .slot-lbl { font-size: 10px; color: #b7d0e2; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 1px; }
+    .chat-box { max-height: 320px; overflow-y: auto; display: grid; gap: 8px; padding-right: 4px; }
+    .side-chat { max-height: 190px !important; overflow-y: auto; display: grid; gap: 6px; }
+    .chat-item { border-bottom: 1px solid rgba(42, 80, 109, 0.65); padding: 6px 2px; font-size: 12px; }
+    .chat-meta { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; margin-bottom: 3px; }
+    .chat-author { color: #50e0e1; font-weight: 700; font-size: 11px; }
+    .chat-time { color: #8daac1; font-size: 10px; white-space: nowrap; font-family: monospace; }
+    .chat-body { color: #eff8ff; line-height: 1.45; word-break: break-word; white-space: pre-wrap; margin: 0; }
+    .custom-modal-card { width: min(560px, 100%); max-height: 85vh; overflow-y: auto; padding: 22px; }
+    .stat-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 8px; }
+    .stat-line { display: flex; justify-content: space-between; align-items: center; background: #081726; border: 1px solid #234661; padding: 7px 10px; border-radius: 4px; }
+    .equip-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; background: #081726; border: 1px solid #234661; padding: 9px 11px; border-radius: 4px; margin-top: 7px; }
+    @media (max-width: 900px) { .dungeon-layout { grid-template-columns: 1fr !important; } }
+  `;
+  document.head.appendChild(st);
+}
 
 function colorDist(r1, g1, b1, r2, g2, b2) {
   const dr = r1 - r2, dg = g1 - g2, db = b1 - b2;
@@ -28,8 +68,7 @@ function minPaletteDist(r, g, b, palette) {
   return best;
 }
 
-// 邊緣氾濫去背 (Flood-Fill Background Removal) + 自動裁邊置中
-function cleanImageRegion(im, sx, sy, sw, sh, maxDim = 96, insetRatio = 0.03) {
+function cleanImageRegion(im, sx, sy, sw, sh, maxDim = 112, insetRatio = 0.03) {
   const padX = Math.floor(sw * insetRatio), padY = Math.floor(sh * insetRatio);
   const cropW = Math.max(1, sw - padX * 2), cropH = Math.max(1, sh - padY * 2);
   const scale = Math.min(1, maxDim / Math.max(cropW, cropH));
@@ -37,18 +76,13 @@ function cleanImageRegion(im, sx, sy, sw, sh, maxDim = 96, insetRatio = 0.03) {
   const h = Math.max(16, Math.round(cropH * scale));
 
   const cv = document.createElement('canvas');
-  cv.width = w;
-  cv.height = h;
+  cv.width = w; cv.height = h;
   const ctx = cv.getContext('2d', { willReadFrequently: true });
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(im, sx + padX, sy + padY, cropW, cropH, 0, 0, w, h);
 
   let imgData;
-  try {
-    imgData = ctx.getImageData(0, 0, w, h);
-  } catch (e) {
-    return { canvas: cv, bx: 0, by: 0, bw: w, bh: h };
-  }
+  try { imgData = ctx.getImageData(0, 0, w, h); } catch (e) { return { canvas: cv, bx: 0, by: 0, bw: w, bh: h }; }
 
   const data = imgData.data;
   const palette = [];
@@ -56,9 +90,7 @@ function cleanImageRegion(im, sx, sy, sw, sh, maxDim = 96, insetRatio = 0.03) {
     const idx = (y * w + x) * 4;
     if (data[idx + 3] < 20) return;
     const r = data[idx], g = data[idx + 1], b = data[idx + 2];
-    if (minPaletteDist(r, g, b, palette) > 22 && palette.length < 10) {
-      palette.push([r, g, b]);
-    }
+    if (minPaletteDist(r, g, b, palette) > 22 && palette.length < 10) palette.push([r, g, b]);
   };
 
   for (let x = 0; x < w; x += 2) { addBorderSample(x, 0); addBorderSample(x, h - 1); }
@@ -77,9 +109,7 @@ function cleanImageRegion(im, sx, sy, sw, sh, maxDim = 96, insetRatio = 0.03) {
         if (visited[p]) return;
         const i = p * 4;
         if (copy[i + 3] < 20 || minPaletteDist(copy[i], copy[i + 1], copy[i + 2], palette) <= threshold) {
-          visited[p] = 1;
-          copy[i + 3] = 0;
-          q[tail++] = p;
+          visited[p] = 1; copy[i + 3] = 0; q[tail++] = p;
         }
       };
 
@@ -89,26 +119,20 @@ function cleanImageRegion(im, sx, sy, sw, sh, maxDim = 96, insetRatio = 0.03) {
       while (head < tail) {
         const p = q[head++];
         const x = p % w, y = (p / w) | 0;
-        tryPush(x + 1, y); tryPush(x - 1, y);
-        tryPush(x, y + 1); tryPush(x, y - 1);
+        tryPush(x + 1, y); tryPush(x - 1, y); tryPush(x, y + 1); tryPush(x, y - 1);
       }
 
-      // 柔化邊緣消除白邊/黑邊光暈
       let opaqueCount = 0;
       for (let y = 0; y < h; y++) {
         for (let x = 0; x < w; x++) {
           const p = y * w + x, i = p * 4;
           if (copy[i + 3] === 0) continue;
           const nearBg =
-            (x > 0 && copy[i - 4 + 3] === 0) ||
-            (x < w - 1 && copy[i + 4 + 3] === 0) ||
-            (y > 0 && copy[i - w * 4 + 3] === 0) ||
-            (y < h - 1 && copy[i + w * 4 + 3] === 0);
+            (x > 0 && copy[i - 4 + 3] === 0) || (x < w - 1 && copy[i + 4 + 3] === 0) ||
+            (y > 0 && copy[i - w * 4 + 3] === 0) || (y < h - 1 && copy[i + w * 4 + 3] === 0);
           if (nearBg) {
             const d = minPaletteDist(copy[i], copy[i + 1], copy[i + 2], palette);
-            if (d < feather) {
-              copy[i + 3] = Math.max(0, Math.floor(((d - threshold) / (feather - threshold)) * 255));
-            }
+            if (d < feather) copy[i + 3] = Math.max(0, Math.floor(((d - threshold) / (feather - threshold)) * 255));
           }
           if (copy[i + 3] > 35) opaqueCount++;
         }
@@ -122,7 +146,6 @@ function cleanImageRegion(im, sx, sy, sw, sh, maxDim = 96, insetRatio = 0.03) {
     ctx.putImageData(imgData, 0, 0);
   }
 
-  // 自動計算角色真實邊界，確保腳踩地板正中央
   let minX = w, minY = h, maxX = 0, maxY = 0, found = false;
   const finalData = ctx.getImageData(0, 0, w, h).data;
   for (let y = 0; y < h; y++) {
@@ -151,12 +174,11 @@ function getCleanSprite(kind, index, im) {
   const cellH = im.naturalHeight / rows;
   const ix = (safeIdx % cols) * cellW;
   const iy = Math.floor(safeIdx / cols) * cellH;
-  const cleaned = cleanImageRegion(im, ix, iy, cellW, cellH, kind === 'bosses' ? 128 : 96, 0.035);
+  const cleaned = cleanImageRegion(im, ix, iy, cellW, cellH, kind === 'bosses' ? 144 : 112, 0.035);
   cellCache.set(key, cleaned);
   return cleaned;
 }
 
-// 連登入畫面與城鎮介面的大圖也自動去背
 function cleanStaticUiImages() {
   document.querySelectorAll('.login-art img, #townHeroImage, .brand-emblem').forEach((img) => {
     if (img.dataset.cleaned === '1') return;
@@ -201,8 +223,8 @@ function syncEntity(id, x, y, hp, now, onDamaged) {
     const ease = 1 - (1 - t) * (1 - t);
     tr.rx = tr.sx + (tr.tx - tr.sx) * ease;
     tr.ry = tr.sy + (tr.ty - tr.sy) * ease;
-    tr.hop = Math.sin(t * Math.PI) * 0.24;
-    tr.tilt = Math.sin(t * Math.PI * 2) * 0.1;
+    tr.hop = Math.sin(t * Math.PI) * 0.22;
+    tr.tilt = Math.sin(t * Math.PI * 2) * 0.09;
   } else {
     tr.rx = tr.tx; tr.ry = tr.ty;
     tr.hop = 0; tr.tilt = 0;
@@ -215,8 +237,11 @@ function spawnAttackFx(x, y, job, now) {
   fxList.push({ x, y, color, job: job || 'WARRIOR', start: now, dur: 260 });
 }
 
-export function attachVisualEngine(state, zoneFor, BOSSES, tx) {
-  engineRefs = { state, zoneFor, BOSSES, tx };
+export function attachVisualEngine(state, zoneFor, BOSSES, tx, statsFn) {
+  engineRefs = { state, zoneFor, BOSSES, tx, statsFn };
+  injectEnhancementStyles();
+  const cv = document.getElementById('dungeonCanvas');
+  if (cv && cv.width < 720) { cv.width = 720; cv.height = 720; }
   cleanStaticUiImages();
   if (loopStarted) return;
   loopStarted = true;
@@ -231,8 +256,9 @@ export function attachVisualEngine(state, zoneFor, BOSSES, tx) {
   requestAnimationFrame(tick);
 }
 
-export function renderDungeonAnimated(state, zoneFor, BOSSES, tx) {
-  if (!engineRefs) attachVisualEngine(state, zoneFor, BOSSES, tx);
+export function renderDungeonAnimated(state, zoneFor, BOSSES, tx, statsFn) {
+  if (!engineRefs) attachVisualEngine(state, zoneFor, BOSSES, tx, statsFn);
+  else if (statsFn) engineRefs.statsFn = statsFn;
   updateHudDom(state, zoneFor, BOSSES, tx);
   return true;
 }
@@ -244,16 +270,15 @@ function updateHudDom(state, zoneFor, BOSSES, tx) {
   const elFloor = document.getElementById('floorLabel');
   const elZone = document.getElementById('zoneLabel');
   const elProg = document.getElementById('floorProgress');
+  const mapBtn = document.getElementById('mapButton');
   if (elFloor) elFloor.textContent = d.floor;
   if (elZone) elZone.textContent = tx(z.zh, z.en);
   if (elProg) elProg.textContent = Math.min(100, Math.floor(d.discovered.size / (d.size * d.size) * 100)) + '%';
+  if (mapBtn) mapBtn.textContent = d.zoomOut ? tx('🔍 放大視角 (9×9)', 'Zoom In (9×9)') : tx('🗺️ 廣角視角 (13×13)', 'Zoom Out (13×13)');
 
   const b = document.getElementById('bossBanner');
   if (b) {
-    // 改為只在進場首 2.2 秒短暫提示或隱藏遮擋，避免蓋住整個戰鬥畫面！
-    if (d.floor % 5 === 0 && !d.bossDefeated && !d._bannerShown) {
-      d._bannerShown = Date.now();
-    }
+    if (d.floor % 5 === 0 && !d.bossDefeated && !d._bannerShown) d._bannerShown = Date.now();
     if (d.floor % 5 === 0 && !d.bossDefeated && Date.now() - d._bannerShown < 1800) {
       const boss = BOSSES[d.floor / 5 - 1];
       b.classList.remove('hidden');
@@ -267,7 +292,6 @@ function updateHudDom(state, zoneFor, BOSSES, tx) {
   if (re) re.textContent = d.runExp;
   if (rk) rk.textContent = d.runKills;
 
-  // 更新右上小地圖
   const cv = document.getElementById('minimap');
   if (cv) {
     const ctx = cv.getContext('2d'), s = cv.width / d.size;
@@ -280,33 +304,39 @@ function updateHudDom(state, zoneFor, BOSSES, tx) {
       }
     }
     ctx.fillStyle = '#50e0e1';
-    ctx.fillRect(d.player.x * s, d.player.y * s, Math.max(3, s), Math.max(3, s));
+    ctx.fillRect(d.player.x * s, d.player.y * s, Math.max(4, s), Math.max(4, s));
     d.enemies.forEach((e) => {
       ctx.fillStyle = '#ff6f91';
-      ctx.fillRect(e.x * s, e.y * s, Math.max(2, s), Math.max(2, s));
+      ctx.fillRect(e.x * s, e.y * s, Math.max(3, s), Math.max(3, s));
     });
   }
 }
 
 function drawFrame(now) {
-  const { state, zoneFor } = engineRefs;
+  const { state, zoneFor, statsFn } = engineRefs;
   const d = state.dungeon;
   if (!d) return;
   const c = document.getElementById('dungeonCanvas');
   if (!c) return;
+  if (c.width < 720) { c.width = 720; c.height = 720; }
   const ctx = c.getContext('2d');
-  const view = 13, tile = Math.floor(c.width / view);
+
+  // 預設 9x9 大特寫鏡頭（每格 80px，人物與怪物放大超過 2 倍！）
+  const view = d.zoomOut ? 13 : 9;
+  const half = (view - 1) / 2;
+  const tile = c.width / view;
   ctx.clearRect(0, 0, c.width, c.height);
 
-  const job = state.player?.rpg?.job || 'WARRIOR';
-  const pTr = syncEntity('player', d.player.x, d.player.y, state.player?.rpg?.hp ?? 100, now);
+  const p = state.player?.rpg || {};
+  const st = statsFn ? statsFn() : { maxHp: 100, maxMp: 30 };
+  const job = p.job || 'WARRIOR';
+  const pTr = syncEntity('player', d.player.x, d.player.y, p.hp ?? st.maxHp, now);
 
-  // 相機平滑跟隨玩家視覺座標
-  const camX = pTr.rx - 6, camY = pTr.ry - 6;
+  const camX = pTr.rx - half, camY = pTr.ry - half;
   const z = zoneFor(d.floor);
   const pulse = 0.5 + 0.5 * Math.sin(now * 0.004);
 
-  // 1. 繪製動態環境地磚與立體牆壁陰影
+  // 1. 繪製放大後的迷宮地磚
   const startX = Math.floor(camX) - 1, startY = Math.floor(camY) - 1;
   for (let gy = startY; gy <= startY + view + 2; gy++) {
     for (let gx = startX; gx <= startX + view + 2; gx++) {
@@ -322,8 +352,8 @@ function drawFrame(now) {
         ctx.fillStyle = '#071322';
         ctx.fillRect(px, py, tile + 1, tile + 1);
         if (d.grid[gy + 1]?.[gx] === 1) {
-          ctx.fillStyle = '#132b43';
-          ctx.fillRect(px, py + tile - 8, tile + 1, 8);
+          ctx.fillStyle = '#14304b';
+          ctx.fillRect(px, py + tile - 10, tile + 1, 10);
         }
         continue;
       }
@@ -331,23 +361,24 @@ function drawFrame(now) {
       ctx.fillRect(px, py, tile + 1, tile + 1);
       ctx.fillStyle = z.colors[1];
       ctx.globalAlpha = 0.45;
-      ctx.fillRect(px + 2, py + 2, tile - 4, tile - 4);
+      ctx.fillRect(px + 3, py + 3, tile - 6, tile - 6);
       ctx.globalAlpha = 1;
 
       if ((gx * 3 + gy * 5) % 9 === 0) {
         ctx.fillStyle = z.colors[2];
         ctx.globalAlpha = 0.35 + pulse * 0.45;
-        ctx.fillRect(px + tile * 0.42, py + tile * 0.42, 4, 4);
+        ctx.fillRect(px + tile * 0.43, py + tile * 0.43, 5, 5);
         ctx.globalAlpha = 1;
       }
-      ctx.strokeStyle = 'rgba(80, 224, 225, 0.09)';
+      ctx.strokeStyle = 'rgba(80, 224, 225, 0.11)';
+      ctx.lineWidth = 1;
       ctx.strokeRect(px, py, tile, tile);
     }
   }
 
   const inSight = (x, y) => Math.abs(x - d.player.x) <= 6 && Math.abs(y - d.player.y) <= 6;
 
-  // 2. 繪製動態旋轉傳送陣與下樓梯
+  // 2. 傳送陣與下樓梯
   if (d.tiles.portal.active && inSight(d.tiles.portal.x, d.tiles.portal.y)) {
     const px = (d.tiles.portal.x - camX + 0.5) * tile;
     const py = (d.tiles.portal.y - camY + 0.5) * tile;
@@ -355,8 +386,8 @@ function drawFrame(now) {
     ctx.translate(px, py);
     ctx.rotate(now * 0.0025);
     ctx.strokeStyle = '#50e0e1';
-    ctx.lineWidth = 2.5;
-    ctx.strokeRect(-tile * 0.28, -tile * 0.28, tile * 0.56, tile * 0.56);
+    ctx.lineWidth = 3;
+    ctx.strokeRect(-tile * 0.29, -tile * 0.29, tile * 0.58, tile * 0.58);
     ctx.rotate(Math.PI / 4);
     ctx.strokeStyle = '#a7ffff';
     ctx.strokeRect(-tile * 0.22, -tile * 0.22, tile * 0.44, tile * 0.44);
@@ -364,59 +395,57 @@ function drawFrame(now) {
   }
   if (d.tiles.stairs.active && inSight(d.tiles.stairs.x, d.tiles.stairs.y)) {
     const sx = (d.tiles.stairs.x - camX) * tile, sy = (d.tiles.stairs.y - camY) * tile;
+    const pad = Math.floor(tile * 0.18);
     ctx.fillStyle = '#040b14';
-    ctx.fillRect(sx + 9, sy + 9, tile - 18, tile - 18);
+    ctx.fillRect(sx + pad, sy + pad, tile - pad * 2, tile - pad * 2);
     for (let i = 0; i < 3; i++) {
-      ctx.fillStyle = `rgba(255, 200, 87, ${0.85 - i * 0.22})`;
-      ctx.fillRect(sx + 11 + i * 3, sy + 12 + i * 7, tile - 22 - i * 6, 4);
+      ctx.fillStyle = `rgba(255, 200, 87, ${0.9 - i * 0.22})`;
+      ctx.fillRect(sx + pad + 4 + i * 4, sy + pad + 5 + i * Math.floor(tile * 0.15), tile - (pad + 4 + i * 4) * 2, 5);
     }
   }
 
-  // 角色與怪物通用動態繪製器
-  const drawAnimatedActor = (tr, kind, spriteIdx, fallbackIcon, scaleMult, isFlying, isBoss, hpRatio) => {
+  // 3. 角色與怪物繪製器（含主角腳下雙能量條 HP + MP）
+  const drawAnimatedActor = (tr, kind, spriteIdx, fallbackIcon, scaleMult, isFlying, isBoss, hpRatio, isPlayer) => {
     const basePx = (tr.rx - camX + 0.5) * tile;
-    const basePy = (tr.ry - camY + 0.86) * tile;
+    const basePy = (tr.ry - camY + (isPlayer ? 0.78 : 0.85)) * tile;
 
-    // 衝刺偏移 (Attack Lunge)
     let lx = 0, ly = 0;
     if (now < tr.lungeUntil) {
       const lt = 1 - (tr.lungeUntil - now) / 160;
       const punch = Math.sin(lt * Math.PI);
-      lx = tr.lungeX * punch * tile * 0.38;
-      ly = tr.lungeY * punch * tile * 0.38;
+      lx = tr.lungeX * punch * tile * 0.36;
+      ly = tr.lungeY * punch * tile * 0.36;
     }
 
-    // 呼吸與飛行懸浮計算
     const wave = Math.sin(now * 0.0055 + tr.phase);
-    const hoverPx = isFlying ? (6 + wave * 4) : 0;
+    const hoverPx = isFlying ? (7 + wave * 4.5) : 0;
     const hopPx = (tr.hop || 0) * tile;
     const squashX = isFlying ? 1 : (1 - wave * 0.045);
     const stretchY = isFlying ? 1 : (1 + wave * 0.065);
-    const hurtShake = now < tr.hurtUntil ? Math.sin(now * 0.09) * 4 : 0;
+    const hurtShake = now < tr.hurtUntil ? Math.sin(now * 0.09) * 4.5 : 0;
 
-    // BOSS 腳下氣場光環
     if (isBoss) {
       ctx.save();
       ctx.translate(basePx, basePy - 4);
       ctx.scale(1, 0.5);
-      ctx.strokeStyle = `rgba(255, 111, 145, ${0.45 + pulse * 0.4})`;
-      ctx.lineWidth = 3;
+      ctx.strokeStyle = `rgba(255, 111, 145, ${0.5 + pulse * 0.4})`;
+      ctx.lineWidth = 3.5;
       ctx.beginPath();
       ctx.arc(0, 0, tile * 0.58, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
 
-    // 腳底動態橢圓陰影
+    // 腳底陰影
     const shadowScale = Math.max(0.55, 1 - (hoverPx + hopPx) / (tile * 1.1));
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.48)';
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
     ctx.beginPath();
-    ctx.ellipse(basePx + lx, basePy - 2 + ly, tile * 0.3 * shadowScale * scaleMult, tile * 0.12 * shadowScale * scaleMult, 0, 0, Math.PI * 2);
+    ctx.ellipse(basePx + lx, basePy - 2 + ly, tile * 0.31 * shadowScale * scaleMult, tile * 0.12 * shadowScale * scaleMult, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // 繪製去背後的像素精靈
+    // 精靈本體（放大比例提升）
     const im = state.assets[kind];
-    const targetSize = tile * 0.92 * scaleMult;
+    const targetSize = tile * 0.96 * scaleMult;
     ctx.save();
     ctx.translate(basePx + lx + hurtShake, basePy - hoverPx - hopPx + ly);
     ctx.rotate(tr.tilt || 0);
@@ -433,33 +462,68 @@ function drawFrame(now) {
       ctx.imageSmoothingEnabled = false;
       ctx.drawImage(sp.canvas, sp.bx, sp.by, sp.bw, sp.bh, -drawW / 2, -drawH, drawW, drawH);
     } else {
-      ctx.font = `${Math.floor(targetSize * 0.75)}px serif`;
+      ctx.font = `${Math.floor(targetSize * 0.78)}px serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'bottom';
       ctx.fillText(fallbackIcon || '👾', 0, 0);
     }
     ctx.restore();
 
-    // 怪物頭頂即時血條
+    // 主角腳底正下方：繪製 HP BAR + MP BAR！
+    if (isPlayer) {
+      const curHp = Math.max(0, p.hp ?? st.maxHp);
+      const curMp = Math.max(0, p.mp ?? st.maxMp);
+      const pHpRatio = Math.max(0, Math.min(1, curHp / Math.max(1, st.maxHp)));
+      const pMpRatio = Math.max(0, Math.min(1, curMp / Math.max(1, st.maxMp)));
+      const barW = Math.round(tile * 0.84);
+      const hpH = 6, mpH = 5;
+      const bx = Math.round(basePx - barW / 2);
+      const by = Math.round(basePy + 4);
+
+      // 深色底框
+      ctx.fillStyle = 'rgba(4, 10, 18, 0.92)';
+      ctx.fillRect(bx - 2, by - 2, barW + 4, hpH + mpH + 5);
+
+      // 第 1 條：HP 條（高血翠綠，半血金黃，殘血鮮紅）
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(bx, by, barW, hpH);
+      ctx.fillStyle = pHpRatio > 0.5 ? '#4ade80' : pHpRatio > 0.25 ? '#fbbf24' : '#ff4f6d';
+      ctx.fillRect(bx, by, Math.round(barW * pHpRatio), hpH);
+
+      // 若有護盾，在 HP 條外圍加亮青護盾邊框
+      if ((p.shield || 0) > 0) {
+        ctx.strokeStyle = '#50e0e1';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(bx - 1, by - 1, barW + 2, hpH + 2);
+      }
+
+      // 第 2 條：MP 條（亮藍魔力條）
+      const mpY = by + hpH + 1;
+      ctx.fillStyle = '#172554';
+      ctx.fillRect(bx, mpY, barW, mpH);
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillRect(bx, mpY, Math.round(barW * pMpRatio), mpH);
+      return;
+    }
+
+    // 怪物頭頂血條
     if (hpRatio != null && hpRatio < 1) {
-      const bw = tile * (isBoss ? 1.15 : 0.76);
-      const bh = isBoss ? 6 : 4;
+      const bw = tile * (isBoss ? 1.15 : 0.78);
+      const bh = isBoss ? 7 : 5;
       const bx = basePx - bw / 2;
       const by = basePy - targetSize - hoverPx - hopPx - 8;
-      ctx.fillStyle = 'rgba(4, 10, 18, 0.85)';
+      ctx.fillStyle = 'rgba(4, 10, 18, 0.88)';
       ctx.fillRect(bx - 1, by - 1, bw + 2, bh + 2);
       ctx.fillStyle = isBoss ? '#ff4f79' : '#7cf29a';
       ctx.fillRect(bx, by, bw * Math.max(0, hpRatio), bh);
     }
   };
 
-  // 3. 繪製所有視野內怪物（按 Y 軸排序製造前後景深）
   const actors = [];
   const isBossFloor = d.floor % 5 === 0;
   d.enemies.forEach((e, idx) => {
     const eid = e.id || (e._vid = e._vid || `boss_${d.floor}_${idx}`);
     const tr = syncEntity(eid, e.x, e.y, e.hp, now, () => {
-      // 怪物扣血時：自動觸發玩家朝怪物衝刺 + 刀光/魔法粒子！
       pTr.lungeX = Math.sign(e.x - d.player.x);
       pTr.lungeY = Math.sign(e.y - d.player.y);
       if (pTr.lungeX < 0) pTr.flip = true;
@@ -470,26 +534,23 @@ function drawFrame(now) {
     if (!inSight(e.x, e.y)) return;
     const label = e.name || e.nameZh || '';
     const flying = FLYING_KEYWORDS.some((k) => label.includes(k));
-    const spIdx = isBossFloor
-      ? Math.max(0, Math.floor(d.floor / 5) - 1)
-      : (MOB_INDEX[label] ?? (idx % 20));
+    const spIdx = isBossFloor ? Math.max(0, Math.floor(d.floor / 5) - 1) : (MOB_INDEX[label] ?? (idx % 20));
     actors.push({
       y: tr.ry,
       draw: () => drawAnimatedActor(
         tr, isBossFloor ? 'bosses' : 'mobs', spIdx, e.icon || '👾',
-        isBossFloor ? 1.32 : 0.96, flying, isBossFloor, e.hp / (e.maxHp || e.hp || 1)
+        isBossFloor ? 1.35 : 1.0, flying, isBossFloor, e.hp / (e.maxHp || e.hp || 1), false
       )
     });
   });
 
-  // 加入玩家並按 Y 軸繪製
   actors.push({
     y: pTr.ry,
-    draw: () => drawAnimatedActor(pTr, 'hero', HERO_COL[job] ?? 0, '⚔️', 1.04, false, false, null)
+    draw: () => drawAnimatedActor(pTr, 'hero', HERO_COL[job] ?? 0, '⚔️', 1.06, false, false, null, true)
   });
   actors.sort((a, b) => a.y - b.y).forEach((a) => a.draw());
 
-  // 4. 繪製揮砍劍氣／光電箭束／元素爆炸特效
+  // 4. 揮砍劍氣／光電箭束／元素爆炸粒子
   for (let i = fxList.length - 1; i >= 0; i--) {
     const fx = fxList[i];
     const t = (now - fx.start) / fx.dur;
@@ -500,25 +561,25 @@ function drawFrame(now) {
     ctx.translate(cx, cy);
     ctx.globalAlpha = 1 - t;
     ctx.strokeStyle = fx.color;
-    ctx.lineWidth = 4 * (1 - t * 0.5);
+    ctx.lineWidth = 4.5 * (1 - t * 0.5);
     if (fx.job === 'WARRIOR') {
       ctx.beginPath();
-      ctx.arc(0, 0, tile * (0.28 + t * 0.35), -Math.PI * 0.75 + t, Math.PI * 0.35 + t);
+      ctx.arc(0, 0, tile * (0.3 + t * 0.35), -Math.PI * 0.75 + t, Math.PI * 0.35 + t);
       ctx.stroke();
     } else if (fx.job === 'RANGER') {
       for (let k = 0; k < 4; k++) {
         const ang = (Math.PI / 2) * k + Math.PI / 4;
         ctx.beginPath();
-        ctx.moveTo(Math.cos(ang) * 4, Math.sin(ang) * 4);
-        ctx.lineTo(Math.cos(ang) * tile * 0.55 * t, Math.sin(ang) * tile * 0.55 * t);
+        ctx.moveTo(Math.cos(ang) * 5, Math.sin(ang) * 5);
+        ctx.lineTo(Math.cos(ang) * tile * 0.56 * t, Math.sin(ang) * tile * 0.56 * t);
         ctx.stroke();
       }
     } else {
       ctx.fillStyle = fx.color;
       for (let k = 0; k < 6; k++) {
         const ang = (Math.PI * 2 / 6) * k + t * 2;
-        const r = tile * 0.5 * t;
-        ctx.fillRect(Math.cos(ang) * r - 3, Math.sin(ang) * r - 3, 6, 6);
+        const r = tile * 0.52 * t;
+        ctx.fillRect(Math.cos(ang) * r - 4, Math.sin(ang) * r - 4, 7, 7);
       }
     }
     ctx.restore();
