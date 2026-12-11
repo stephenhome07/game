@@ -1,5 +1,5 @@
-// src/app.js — 完整升級版（9x9大視角 + 永久留言含時間 + 迷宮即時配點換裝 + 8格裝備腰帶）
-import { attachVisualEngine, renderDungeonAnimated } from './visualEngine.js';
+// src/app.js — 支援像素頭像上傳 + 教師重置頭像 + 角色重練 + demo/demo1/demo2 + 1~3格距離普攻 + HP/MP配點
+import { attachVisualEngine, renderDungeonAnimated, spawnProjectileFx } from './visualEngine.js';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -23,10 +23,17 @@ const CHEM_CONFIG = {
 const DEFAULT_RTDB_URL = 'https://hoyu-rpg-hub-default-rtdb.asia-southeast1.firebasedatabase.app/';
 const ADMIN_DEFAULT = 'hoyu_sci_admin_2026';
 
+// 內建 3 個職業測試號（demo=戰士, demo1=弓手, demo2=法師）
+const DEMO_PRESETS = {
+  demo: { name: '示範戰士 (Demo)', job: 'WARRIOR', level: 25 },
+  demo1: { name: '示範弓手 (Demo1)', job: 'RANGER', level: 25 },
+  demo2: { name: '示範法師 (Demo2)', job: 'MAGE', level: 25 }
+};
+
 const I18N = {
   zh: {
     title: '高中理科不可思議之迷宮', loginTitle: '登入你的理科冒險',
-    loginIntro: '輸入學號與自習平台 4 位 PIN（測試可用 demo / 0000）。',
+    loginIntro: '輸入學號與 4 位 PIN（測試號：demo 戰士 / demo1 弓手 / demo2 法師，PIN 0000）。',
     studentId: '學號', pin: '4 位 PIN', language: '語言', enter: '進入實驗室',
     town: '地下研究城 TOWN', townIntro: '在裝備、技能與迷宮之間整備。每 5 層都有理科首領守關。',
     enterDungeon: '進入迷宮', loadout: '角色與配裝', shop: '商店與鐵匠',
@@ -34,7 +41,7 @@ const I18N = {
   },
   en: {
     title: 'Hoyu Science Mystery Dungeon', loginTitle: 'Enter the Science Lab',
-    loginIntro: 'Enter Student ID & 4-digit PIN (or demo / 0000 for preview).',
+    loginIntro: 'Enter Student ID & PIN (Demo: demo / demo1 / demo2, PIN 0000).',
     studentId: 'Student ID', pin: '4-digit PIN', language: 'Language', enter: 'Enter Lab',
     town: 'Underground Lab TOWN', townIntro: 'Prepare your loadout, quiz knowledge and expedition.',
     enterDungeon: 'Enter Dungeon', loadout: 'Character & Loadout', shop: 'Shop & Smith',
@@ -69,6 +76,15 @@ const JOBS = {
   MAGE: { zh: '元素法師', en: 'Elemental Alchemist', icon: '⚗️', stats: { hp: 84, mp: 60, str: 6, vit: 8, agi: 9, int: 17, spr: 15, luk: 10 } }
 };
 
+// 每點配點的成長量（HP +12，MP +4，其餘主屬性 +1）
+const STAT_GAIN = { hp: 12, mp: 4, str: 1, vit: 1, agi: 1, int: 1, spr: 1, luk: 1 };
+const STAT_META = [
+  ['hp', 'HP 生命 (+12)'], ['mp', 'MP 魔力 (+4)'],
+  ['str', 'STR 力量 (+1 物攻)'], ['vit', 'VIT 耐力 (+1 物防)'],
+  ['agi', 'AGI 速度 (+1 閃避)'], ['int', 'INT 魔力 (+1 魔攻)'],
+  ['spr', 'SPR 精神 (+1 魔防/回魔)'], ['luk', 'LUK 幸運 (+1 爆擊/掉寶)']
+];
+
 const SKILLS = {
   WARRIOR: [
     ['w_1', '動量猛擊', 'Momentum Smash', '近戰 180% 物傷並擊退', 8, 180],
@@ -80,7 +96,7 @@ const SKILLS = {
     ['w_7', '萬有引力坍縮', 'Gravity Collapse', '5×5 大範圍 280% 物傷聚怪', 35, 280]
   ],
   RANGER: [
-    ['r_1', '折射狙擊', 'Refraction Snipe', '射程 4 格 165% 物傷高爆擊', 8, 165],
+    ['r_1', '折射狙擊', 'Refraction Snipe', '射程 4 格無視障礙 165% 物傷', 8, 165],
     ['r_2', '電磁脈衝箭', 'EMP Arrow', '射程 3 格 140% 物傷破防', 12, 140],
     ['r_3', '全內反射連射', 'Total Internal Volley', '彈射最多 4 名敵人 155% 傷', 17, 155],
     ['r_4', '光電效應風暴', 'Photoelectric Storm', '多目標落雷 250% 傷並加閃避', 25, 250],
@@ -103,7 +119,7 @@ const SKILL_UNLOCK_LV = { 1: 1, 2: 6, 3: 12, 4: 20, 5: 28, 6: 40, 7: 55 };
 
 const TALENTS = {
   WARRIOR: [['A1', '剛體重裝流', '護盾值 +20%'], ['A2', '受擊反傷', '減傷 +8%'], ['A3', '分擔衝擊', '最大 HP +12%'], ['B1', '動能狂戰流', '物攻 +12%'], ['B2', '擊殺回復', '擊殺回 8% HP'], ['B3', '爆擊穿甲', '爆擊率 +6%']],
-  RANGER: [['A1', '電磁控場流', '技能增傷 +12%'], ['A2', '異常增幅', '雙防 +10%'], ['A3', '閃避校準', '閃避率 +5%'], ['B1', '光學神狙流', '物攻 +12%'], ['B2', '距離增傷', '爆擊率 +6%'], ['B3', '色散爆擊', '爆擊傷害 +20%']],
+  RANGER: [['A1', '電磁控場流', '技能增傷 +12%'], ['A2', '異常增幅', '雙防 +10%'], ['A3', '閃避校準', '閃避率 +5%'], ['B1', '光學神狙流', '物攻 +12%'], ['B2', '距離增傷', '遠距額外 +8%/格'], ['B3', '色散爆擊', '爆擊率 +6%']],
   MAGE: [['A1', '化學平衡流', '治療量 +25%'], ['A2', '溢額護盾', '最大 HP +12%'], ['A3', '回魔催化', '每回回魔 +3'], ['B1', '熵增毀滅流', '魔攻 +15%'], ['B2', '二次元素', '爆擊率 +6%'], ['B3', '容錯護航', '答錯保留傷害 +10%']]
 };
 
@@ -130,15 +146,6 @@ const ASSET_PATHS = {
   bosses: './assets/sprites/science-bosses.png',
   tiles: './assets/sprites/zone-tiles.png'
 };
-
-// 讀取本地所有曾保存過的留言，防止舊紀錄遺失
-function loadInitialLocalChat() {
-  try {
-    const a = JSON.parse(localStorage.getItem('hoyu.chat') || '[]');
-    const b = JSON.parse(localStorage.getItem('hoyu.chat.archive') || '[]');
-    return mergeChats(a, b);
-  } catch (e) { return []; }
-}
 
 function getChatTimestamp(c) {
   if (Number(c.ts) > 1e11) return Number(c.ts);
@@ -169,8 +176,17 @@ function mergeChats(...lists) {
     const normalized = { ...c, ts: ts || Date.now(), id: c.id || `m_${ts || Date.now()}` };
     const k = chatKey(normalized);
     if (!map.has(k)) map.set(k, normalized);
+    else map.set(k, { ...map.get(k), ...normalized });
   });
   return [...map.values()].sort((a, b) => (a.ts || 0) - (b.ts || 0)).slice(-200);
+}
+
+function loadInitialLocalChat() {
+  try {
+    const a = JSON.parse(localStorage.getItem('hoyu.chat') || '[]');
+    const b = JSON.parse(localStorage.getItem('hoyu.chat.archive') || '[]');
+    return mergeChats(a, b);
+  } catch (e) { return []; }
 }
 
 const state = {
@@ -186,6 +202,8 @@ const state = {
   dungeon: null,
   pending: null,
   quizTimer: null,
+  avatarDraftSource: null,
+  avatarFilterMode: 'pixel28',
   chat: loadInitialLocalChat(),
   leaderboard: [],
   rosters: { phy: {}, chem: {}, lowerMap: {} },
@@ -209,6 +227,7 @@ function pick(a) { return a[rand(a.length)]; }
 function shuffle(a) { return [...a].sort(() => Math.random() - 0.5); }
 function zoneFor(floor) { return ZONES.find((z) => floor >= z.min && floor <= z.max) || ZONES[0]; }
 function escapeHtml(s) { return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+function isDemoSid(sid) { return Boolean(DEMO_PRESETS[String(sid || '').toLowerCase()]); }
 
 function hkWeek() {
   const now = new Date(Date.now() + 8 * 3600 * 1000);
@@ -227,7 +246,6 @@ function showToast(text, kind = 'loot') {
   state.toastTimer = setTimeout(() => el.classList.remove('show'), 1900);
 }
 
-// 傷害浮字自動對應 9x9 或 13x13 鏡頭比例
 function floatText(x, y, text, kind = 'damage') {
   const c = $('#dungeonCanvas');
   const d = state.dungeon;
@@ -257,7 +275,8 @@ function nextExp(level) { return Math.floor(40 * Math.pow(level, 1.55) + 30 * le
 
 function defaultRpg() {
   return {
-    job: null, prestige: 0, level: 1, exp: 0,
+    job: null, avatar: null, avatarBanned: false,
+    prestige: 0, level: 1, exp: 0,
     unspentStatPoints: 0, unspentTalentPoints: 0,
     maxUnlockedFloor: 1, highestClearedFloor: 0,
     weeklyDiscountWeek: '', enrolledSubjects: ['PHY', 'CHEM'],
@@ -271,6 +290,25 @@ function defaultRpg() {
   };
 }
 
+function buildDemoAccount(demoKey) {
+  const preset = DEMO_PRESETS[demoKey];
+  const rpg = defaultRpg();
+  rpg.job = preset.job;
+  rpg.level = preset.level;
+  rpg.baseStats = { ...JOBS[preset.job].stats };
+  rpg.unspentStatPoints = (preset.level - 1) * 2;
+  rpg.unspentTalentPoints = 2;
+  rpg.maxUnlockedFloor = 30;
+  rpg.highestClearedFloor = 25;
+  const sks = SKILLS[preset.job].filter((_, idx) => preset.level >= (SKILL_UNLOCK_LV[idx + 1] || 1)).map((s) => s[0]);
+  rpg.unlockedSkills = sks;
+  rpg.equippedSkills = [sks[0] || null, sks[1] || null, sks[2] || null, sks[3] || null];
+  return {
+    studentId: demoKey, name: preset.name, class: 'DEMO', num: '',
+    points: 999, totalPointsEarned: 999, gold: 1500, rpg
+  };
+}
+
 function normalizeBelt(rawBelt) {
   if (!Array.isArray(rawBelt)) return defaultRpg().belt;
   return rawBelt.filter((x) => x && (x.kind === 'equip' || (x.type && (x.qty ?? 1) > 0))).slice(0, 8).map((x) => {
@@ -280,16 +318,18 @@ function normalizeBelt(rawBelt) {
 }
 
 function ensurePlayerShape(raw, sid) {
+  const lower = String(sid || '').toLowerCase();
+  if (!raw && DEMO_PRESETS[lower]) raw = buildDemoAccount(lower);
   const base = {
     studentId: sid,
-    name: sid === 'demo' ? '示範學生' : (raw?.name || sid),
+    name: DEMO_PRESETS[lower]?.name || raw?.name || sid,
     class: raw?.class || '',
     num: raw?.num ?? '',
     cohort: raw?.cohort || '',
     lang: raw?.lang || state.lang,
     points: Number(raw?.points) || 0,
     totalPointsEarned: Number(raw?.totalPointsEarned) || 0,
-    gold: Number(raw?.gold) || 150,
+    gold: Number(raw?.gold ?? 150),
     ...raw
   };
   const defRpg = defaultRpg();
@@ -307,7 +347,7 @@ function ensurePlayerShape(raw, sid) {
     const unlocked = Array.isArray(base.rpg.unlockedSkills) ? base.rpg.unlockedSkills : [];
     base.rpg.equippedSkills = [unlocked[0] || null, unlocked[1] || null, unlocked[2] || null, unlocked[3] || null];
   }
-  if (sid === 'demo') base.points = 999;
+  if (DEMO_PRESETS[lower]) base.points = 999;
   return base;
 }
 
@@ -333,10 +373,24 @@ function stats() {
   const magAtk = Math.round((b.int * 2.4 + 8 + wAtk) * prestigeMult * (1 + ((p.job === 'MAGE' && t.B1) ? t.B1 * 0.15 : 0)));
   const phyDef = Math.round((b.vit * 1.8 + aDef) * prestigeMult);
   const magDef = Math.round((b.spr * 1.8 + aDef) * prestigeMult);
-  const crit = Math.min(0.55, 0.05 + b.luk * 0.004 + ((t.B3 && p.job === 'WARRIOR') || (t.B2 && p.job !== 'WARRIOR') ? 0.06 : 0));
+  const crit = Math.min(0.55, 0.05 + b.luk * 0.004 + ((t.B3 && p.job === 'WARRIOR') || (t.B3 && p.job === 'RANGER') || (t.B2 && p.job === 'MAGE') ? 0.06 : 0));
   const dodge = Math.min(0.45, b.agi * 0.0035 + (p.job === 'RANGER' && t.A3 ? t.A3 * 0.05 : 0));
 
   return { ...b, maxHp, maxMp, phyAtk, magAtk, phyDef, magDef, crit, dodge };
+}
+
+function applyStatPoint(k) {
+  const p = state.player?.rpg;
+  if (!p || p.unspentStatPoints <= 0) return false;
+  const oldMaxHp = stats().maxHp;
+  const oldMaxMp = stats().maxMp;
+  p.baseStats[k] = (p.baseStats[k] || 0) + (STAT_GAIN[k] || 1);
+  p.unspentStatPoints--;
+  const newSt = stats();
+  if (newSt.maxHp > oldMaxHp) p.hp = Math.min(newSt.maxHp, (p.hp ?? oldMaxHp) + (newSt.maxHp - oldMaxHp));
+  if (newSt.maxMp > oldMaxMp) p.mp = Math.min(newSt.maxMp, (p.mp ?? oldMaxMp) + (newSt.maxMp - oldMaxMp));
+  saveLocal();
+  return true;
 }
 
 function equipSummary(item) {
@@ -348,6 +402,14 @@ function equipSummary(item) {
   if (s.hp) parts.push(`HP+${Math.round(s.hp * (1 + (item.enhanceLv || 0) * 0.08))}`);
   if (s.mp) parts.push(`MP+${s.mp}`);
   return `${item.name}${item.enhanceLv ? ` +${item.enhanceLv}` : ''} (${parts.join(' / ')})`;
+}
+
+function renderAvatarHtml(avatarData, jobCode, cls = 'mini-avatar') {
+  if (avatarData && String(avatarData).startsWith('data:image/')) {
+    return `<img class="${cls}" src="${avatarData}" alt="avatar" />`;
+  }
+  const icon = (jobCode && JOBS[jobCode]?.icon) || '⚗️';
+  return `<span class="${cls}">${icon}</span>`;
 }
 
 function saveLocal() {
@@ -368,12 +430,12 @@ async function syncChatToFirestore() {
       messages: state.chat.slice(-200),
       updatedAt: new Date().toISOString()
     }, { merge: true });
-  } catch (e) { console.warn('Chat Firestore backup warning:', e.message); }
+  } catch (e) {}
 }
 
 async function cloudSave() {
   saveLocal();
-  if (!state.online || !state.firebase?.gameDb || state.teacher || state.sid === 'demo') return;
+  if (!state.online || !state.firebase?.gameDb || state.teacher || isDemoSid(state.sid)) return;
   try {
     const { doc, setDoc } = state.firebase;
     const p = state.player;
@@ -395,6 +457,7 @@ async function cloudSave() {
         sid: p.studentId, name: p.name || p.studentId, class: p.class || '',
         job: p.rpg.job || 'NOVICE', level: p.rpg.level || 1,
         prestige: p.rpg.prestige || 0, floor: p.rpg.highestClearedFloor || 0,
+        avatar: p.rpg.avatar || null,
         updatedAt: Date.now()
       });
     }
@@ -442,7 +505,6 @@ async function setupFirebase() {
       const hubApp = getOrInit({ ...hubCfg, databaseURL: hubCfg.databaseURL || DEFAULT_RTDB_URL }, 'hoyuGameHub');
       gameDb = getFirestore(hubApp);
 
-      // 先從 Firestore meta/rpgChat 載入永久歷史留言，並與本地舊留言無縫合併！
       try {
         const chatSnap = await getDoc(doc(gameDb, 'meta', 'rpgChat'));
         const fsMsgs = chatSnap.exists() ? (chatSnap.data()?.messages || []) : [];
@@ -453,7 +515,7 @@ async function setupFirebase() {
         if (state.chat.length > beforeCount) {
           await setDoc(doc(gameDb, 'meta', 'rpgChat'), { messages: state.chat, updatedAt: new Date().toISOString() }, { merge: true });
         }
-      } catch (e) { console.warn('Load rpgChat warning:', e.message); }
+      } catch (e) {}
 
       try {
         const dbMod = await import('https://www.gstatic.com/firebasejs/10.12.5/firebase-database.js');
@@ -463,7 +525,6 @@ async function setupFirebase() {
         dbMod.onValue(dbMod.query(dbMod.ref(rtdb, 'lobbyChat/messages'), dbMod.limitToLast(200)), (snap) => {
           const val = snap.val() || {};
           const rtdbList = Object.entries(val).map(([id, v]) => ({ id, ...v }));
-          // 合併而非覆蓋！確保本地舊留言與 Firestore 歷史紀錄永遠不會消失！
           state.chat = mergeChats(state.chat, rtdbList);
           persistChatLocal();
           renderSideChat();
@@ -474,7 +535,7 @@ async function setupFirebase() {
           state.leaderboard = Object.values(val).sort((a, b) => (b.prestige - a.prestige) || (b.floor - a.floor) || (b.level - a.level));
           if (state.view === 'town' && state.activeFacility === 'tavern') renderTavern($('#townPanel'));
         });
-      } catch (rtdbErr) { console.warn('RTDB optional fallback:', rtdbErr.message); }
+      } catch (rtdbErr) {}
     }
 
     state.firebase = { phyDb, chemDb, gameDb, rtdb, doc, getDoc, setDoc, rtdbRef, rtdbPush, rtdbSet, rtdbRemove };
@@ -485,7 +546,6 @@ async function setupFirebase() {
       badge.classList.add('online');
     }
   } catch (e) {
-    console.error('Firebase init failed:', e);
     if (badge) badge.textContent = 'LOCAL MODE';
   }
 }
@@ -533,8 +593,34 @@ function enterDungeonView() {
   $('#townView')?.classList.add('hidden');
   $('#dungeonView')?.classList.remove('hidden');
   state.view = 'dungeon';
+  ensureAttackButtonUI();
   renderAll();
   renderDungeon();
+}
+
+// 在觸控十字鍵旁注入「🎯 普攻 (F)」按鈕，方便弓手與法師一鍵遠程普攻
+function ensureAttackButtonUI() {
+  const tc = $('.touch-controls');
+  if (!tc || $('#rangedAtkBtn')) return;
+  const wrap = document.createElement('div');
+  wrap.style.cssText = 'display:flex;flex-direction:column;gap:6px;justify-content:center';
+  wrap.innerHTML = `<button id="rangedAtkBtn" class="primary-button atk-main-btn" style="min-height:54px;padding:8px 14px">🎯 普攻 (F)<br/><small id="rangedAtkHint" style="font-weight:400;font-size:11px">自動鎖定射程</small></button>`;
+  tc.insertBefore(wrap, $('#skillPad'));
+  $('#rangedAtkBtn')?.addEventListener('click', () => triggerActiveNormalAttack());
+}
+
+function loginDemoByKey(demoKey) {
+  state.teacher = false;
+  state.dungeon = null;
+  state.sid = demoKey;
+  const saved = localStorage.getItem(`hoyu.player.${demoKey}`);
+  state.player = ensurePlayerShape(saved ? JSON.parse(saved) : buildDemoAccount(demoKey), demoKey);
+  const st = stats();
+  state.player.rpg.hp = st.maxHp;
+  state.player.rpg.mp = st.maxMp;
+  saveLocal();
+  showTown();
+  showToast(tx(`已切換至 ${DEMO_PRESETS[demoKey].name}`, `Switched to ${demoKey}`), 'loot');
 }
 
 async function login() {
@@ -544,14 +630,11 @@ async function login() {
   localStorage.setItem('hoyu.lang', state.lang);
   updateI18n();
 
-  if (!rawSid) { setNotice(tx('請輸入學號（或輸入 demo 測試）', 'Please enter your Student ID (or demo)')); return; }
+  if (!rawSid) { setNotice(tx('請輸入學號（或輸入 demo / demo1 / demo2 測試三職業）', 'Enter Student ID or demo / demo1 / demo2')); return; }
 
-  if (rawSid.toLowerCase() === 'demo') {
-    state.teacher = false;
-    state.sid = 'demo';
-    const saved = localStorage.getItem('hoyu.player.demo');
-    state.player = ensurePlayerShape(saved ? JSON.parse(saved) : null, 'demo');
-    showTown();
+  const lowerSid = rawSid.toLowerCase();
+  if (DEMO_PRESETS[lowerSid]) {
+    loginDemoByKey(lowerSid);
     return;
   }
 
@@ -562,7 +645,7 @@ async function login() {
 
   setNotice(tx('正在驗證學號與 PIN…', 'Verifying Student ID & PIN...'), 'good');
   const { phyDb, chemDb, gameDb, doc, getDoc } = state.firebase;
-  const exactSid = state.rosters.lowerMap[rawSid.toLowerCase()] || rawSid;
+  const exactSid = state.rosters.lowerMap[lowerSid] || rawSid;
 
   let stuDoc = null;
   const subjects = [];
@@ -580,19 +663,10 @@ async function login() {
     } catch (e) {}
   }
 
-  if (!stuDoc) {
-    setNotice(tx(`找不到學號「${rawSid}」，請檢查輸入。`, `Student ID "${rawSid}" not found.`));
-    return;
-  }
+  if (!stuDoc) { setNotice(tx(`找不到學號「${rawSid}」，請檢查輸入。`, `Student ID "${rawSid}" not found.`)); return; }
   const realPin = stuDoc.pin != null ? String(stuDoc.pin).trim() : '';
-  if (!realPin) {
-    setNotice(tx('你尚未設定 PIN，請先到物理或化學自習平台設定 4 位 PIN！', 'Please set up your PIN on the Physics/Chemistry portal first!'));
-    return;
-  }
-  if (pin !== realPin) {
-    setNotice(tx('PIN 碼不正確，請重新輸入。', 'Incorrect PIN.'));
-    return;
-  }
+  if (!realPin) { setNotice(tx('你尚未設定 PIN，請先到物理或化學自習平台設定 4 位 PIN！', 'Please set up your PIN on the Physics/Chemistry portal first!')); return; }
+  if (pin !== realPin) { setNotice(tx('PIN 碼不正確，請重新輸入。', 'Incorrect PIN.')); return; }
 
   let cloudData = null;
   if (gameDb) {
@@ -603,6 +677,7 @@ async function login() {
   }
 
   state.teacher = false;
+  state.dungeon = null;
   state.sid = exactSid;
   localStorage.setItem('hoyu.lastSid', exactSid);
   state.player = ensurePlayerShape({
@@ -621,13 +696,6 @@ async function login() {
   state.player.rpg.mp = st.maxMp;
   await cloudSave();
   showTown();
-
-  if (!state.player.rpg.job) {
-    showStory(
-      tx('可譽實驗室的門後', 'Behind the Lab Gate'),
-      tx('物理與化學法則在地底交疊，百層迷宮正在啟動。請先選擇你的理科職業，把知識化為戰力！', 'Physics and Chemistry laws collide underground. Choose your class to begin!')
-    );
-  }
 }
 
 function teacherLogin() {
@@ -635,11 +703,12 @@ function teacherLogin() {
   if (!pass) return;
   if (pass === (localStorage.getItem('hoyu.admin') || ADMIN_DEFAULT)) {
     state.teacher = true;
+    state.dungeon = null;
     state.sid = 'teacher_preview';
     state.player = ensurePlayerShape({ name: '教師預覽', points: 999, gold: 5000 }, 'teacher_preview');
     state.player.rpg.job = 'MAGE';
     state.player.rpg.level = 30;
-    state.player.rpg.unspentStatPoints = 10;
+    state.player.rpg.unspentStatPoints = 12;
     state.player.rpg.maxUnlockedFloor = 100;
     state.player.rpg.unlockedSkills = SKILLS.MAGE.map((s) => s[0]);
     state.player.rpg.equippedSkills = SKILLS.MAGE.slice(0, 4).map((s) => s[0]);
@@ -647,7 +716,7 @@ function teacherLogin() {
     state.player.rpg.hp = st.maxHp;
     state.player.rpg.mp = st.maxMp;
     showTown();
-    showToast(tx('已進入教師管理預覽模式（免扣積分）', 'Teacher Preview Mode Active'), 'loot');
+    showToast(tx('已進入教師管理模式（可重置學生頭像與刪留言）', 'Teacher Admin Mode Active'), 'loot');
   } else {
     alert(tx('管理碼不正確', 'Invalid admin code'));
   }
@@ -714,34 +783,236 @@ function closeModals() {
   $('#customModal')?.classList.add('hidden');
 }
 
-// 迷宮內操作 1：即時配點彈窗 (#quickStat)
+// ==================== 頭像上傳 + 16-bit 像素風濾鏡 + 教師重置 ====================
+function processAvatarCanvas(img, mode = 'pixel28') {
+  const out = document.createElement('canvas');
+  out.width = 96; out.height = 96;
+  const octx = out.getContext('2d');
+  octx.imageSmoothingEnabled = false;
+
+  const side = Math.min(img.naturalWidth || img.width, img.naturalHeight || img.height);
+  const sx = Math.floor(((img.naturalWidth || img.width) - side) / 2);
+  const sy = Math.floor(((img.naturalHeight || img.height) - side) / 2);
+
+  if (mode === 'clean') {
+    octx.imageSmoothingEnabled = true;
+    octx.drawImage(img, sx, sy, side, side, 0, 0, 96, 96);
+  } else {
+    const pxGrid = mode === 'pixel20' ? 20 : 32;
+    const tiny = document.createElement('canvas');
+    tiny.width = pxGrid; tiny.height = pxGrid;
+    const tctx = tiny.getContext('2d');
+    tctx.imageSmoothingEnabled = true;
+    tctx.drawImage(img, sx, sy, side, side, 0, 0, pxGrid, pxGrid);
+
+    // 16-bit RPG 調色盤色階量化（令相片一秒變成復古像素畫！）
+    const idata = tctx.getImageData(0, 0, pxGrid, pxGrid);
+    const d = idata.data;
+    const step = mode === 'pixel20' ? 42 : 32;
+    for (let i = 0; i < d.length; i += 4) {
+      d[i] = Math.min(255, Math.round((d[i] * 1.08) / step) * step);
+      d[i + 1] = Math.min(255, Math.round((d[i + 1] * 1.08) / step) * step);
+      d[i + 2] = Math.min(255, Math.round((d[i + 2] * 1.08) / step) * step);
+    }
+    tctx.putImageData(idata, 0, 0);
+    octx.imageSmoothingEnabled = false;
+    octx.drawImage(tiny, 0, 0, pxGrid, pxGrid, 0, 0, 96, 96);
+  }
+
+  let url = out.toDataURL('image/webp', 0.82);
+  if (!url.startsWith('data:image/webp')) url = out.toDataURL('image/jpeg', 0.84);
+  return url;
+}
+
+function openAvatarModal() {
+  if (!state.player?.rpg) return;
+  if (state.player.rpg.avatarBanned && !state.teacher) {
+    alert(tx('你的自訂頭像功能已被教師鎖定，目前只能使用預設職業圖示。', 'Custom avatar has been disabled by teacher.'));
+    return;
+  }
+  const cur = state.player.rpg.avatar;
+  openCustomModal(`
+    <div class="section-heading compact">
+      <div><span class="eyebrow">PIXEL AVATAR STUDIO</span><h3>📷 上傳頭像與像素風濾鏡</h3></div>
+      <button class="ghost-button close-custom-modal">✕ 關閉</button>
+    </div>
+    <div style="display:flex;gap:18px;align-items:center;flex-wrap:wrap;margin:12px 0">
+      <div id="avatarPreviewBox" style="width:96px;height:96px;border:3px solid #50e0e1;border-radius:8px;overflow:hidden;background:#071522;display:flex;align-items:center;justify-content:center;font-size:42px">
+        ${cur ? `<img src="${cur}" style="width:100%;height:100%;object-fit:cover;image-rendering:pixelated"/>` : (JOBS[state.player.rpg.job]?.icon || '⚗️')}
+      </div>
+      <div style="flex:1;min-width:220px">
+        <input type="file" id="avatarFileInput" accept="image/*" style="margin-bottom:10px;max-width:100%" />
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button class="ghost-button avatar-mode-btn ${state.avatarFilterMode === 'pixel28' ? 'active' : ''}" data-mode="pixel28">👾 32px 精細像素</button>
+          <button class="ghost-button avatar-mode-btn ${state.avatarFilterMode === 'pixel20' ? 'active' : ''}" data-mode="pixel20">🕹️ 20px 復古點陣</button>
+          <button class="ghost-button avatar-mode-btn ${state.avatarFilterMode === 'clean' ? 'active' : ''}" data-mode="clean">✨ 原圖清晰</button>
+        </div>
+        <p class="muted" style="font-size:11px;margin:8px 0 0">系統會自動置中裁切正方形並極致壓縮，請勿上傳不雅或他人惡搞相片（教師可隨時一鍵重置並封鎖）。</p>
+      </div>
+    </div>
+    <div class="action-row" style="margin-top:12px">
+      <button class="primary-button" id="saveAvatarBtn">💾 儲存頭像</button>
+      <button class="ghost-button danger-btn" id="clearOwnAvatarBtn">恢復預設職業圖示</button>
+    </div>
+  `);
+
+  const fileInp = $('#avatarFileInput');
+  fileInp?.addEventListener('change', (ev) => {
+    const file = ev.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const im = new Image();
+      im.onload = () => {
+        state.avatarDraftSource = im;
+        const dataUrl = processAvatarCanvas(im, state.avatarFilterMode);
+        $('#avatarPreviewBox').innerHTML = `<img id="draftAvatarImg" src="${dataUrl}" style="width:100%;height:100%;object-fit:cover;image-rendering:pixelated"/>`;
+      };
+      im.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+async function teacherResetStudentAvatar(targetSid, lockUpload = false) {
+  if (!state.teacher || !targetSid) return;
+  const exactSid = state.rosters.lowerMap[targetSid.trim().toLowerCase()] || targetSid.trim();
+
+  // 1. 清除 Firestore 該學生的頭像與設定封鎖狀態
+  if (state.firebase?.gameDb && state.firebase?.setDoc) {
+    try {
+      const { doc, setDoc, gameDb } = state.firebase;
+      await setDoc(doc(gameDb, 'players', exactSid), {
+        rpg: { avatar: null, avatarBanned: lockUpload }
+      }, { merge: true });
+    } catch (e) {}
+  }
+  // 2. 清除 RTDB 英雄榜頭像
+  if (state.firebase?.rtdb && state.firebase?.rtdbSet) {
+    try {
+      await state.firebase.rtdbSet(state.firebase.rtdbRef(state.firebase.rtdb, `leaderboard/${exactSid}/avatar`), null);
+    } catch (e) {}
+  }
+  // 3. 清除留言板紀錄內的該生頭像
+  state.chat = state.chat.map((c) => (c.sid === exactSid ? { ...c, avatar: null } : c));
+  persistChatLocal();
+  await syncChatToFirestore();
+
+  showToast(`已重置 ${exactSid} 的頭像${lockUpload ? '並禁止其再上傳' : ''}！`, 'loot');
+  renderAll();
+}
+
+// ==================== 角色管理頁（含刪除角色重練 & Demo 快速切換） ====================
+function renderCharacterManager(panel) {
+  const p = state.player.rpg;
+  const rec = p.statsRecord || {};
+  const acc = rec.quizTotal ? Math.round((rec.quizCorrect / rec.quizTotal) * 100) : 0;
+  const showDemoSwitcher = state.teacher || isDemoSid(state.sid);
+
+  panel.innerHTML = `
+    <div class="section-heading">
+      <div><span class="eyebrow">CHARACTER MANAGEMENT</span><h2>👤 角色檔案與管理中心</h2></div>
+      <span class="status-pill online">ID: ${escapeHtml(state.sid)}</span>
+    </div>
+    <div class="town-card-grid">
+      <article class="feature-card">
+        <h3>🪪 冒險者頭像與生涯紀錄</h3>
+        <div style="display:flex;gap:14px;align-items:center;margin:10px 0">
+          <div style="width:72px;height:72px;border:2px solid #50e0e1;border-radius:8px;overflow:hidden;display:flex;align-items:center;justify-content:center;font-size:34px;background:#071522">
+            ${p.avatar ? `<img src="${p.avatar}" style="width:100%;height:100%;object-fit:cover;image-rendering:pixelated"/>` : (JOBS[p.job]?.icon || '⚗️')}
+          </div>
+          <div>
+            <b>${escapeHtml(state.player.name)}</b> (${p.job ? JOBS[p.job].zh : '未創角'} LV.${p.level})<br/>
+            <small class="muted">最高樓層：${p.highestClearedFloor || 0}F ｜ 探險局數：${rec.totalRuns || 0}<br/>首領擊破：${rec.bossKills || 0} ｜ 理科秒答準確率：${acc}% (${rec.quizCorrect || 0}/${rec.quizTotal || 0})</small>
+          </div>
+        </div>
+        <div class="action-row">
+          <button class="primary-button" id="openAvatarStudioBtn">📷 上傳／像素濾鏡頭像</button>
+          <button class="ghost-button" data-facility="loadout">⚡ 前往配點與技能</button>
+        </div>
+      </article>
+
+      <article class="feature-card">
+        <h3>♻️ 刪除角色重練（保留自習積分）</h3>
+        <p>想轉玩其他理科職業或重新分配流派？刪除角色後會將<b>等級重置回 LV 1、清空裝備與金幣回初始狀態並重新選擇職業</b>；但你在自習平台辛苦賺取的 <b>${state.player.points} P 積分會 100% 保留</b>！</p>
+        <div class="action-row">
+          <button class="ghost-button danger-btn" id="deleteRebuildCharBtn">🗑️ 刪除此角色重練</button>
+          <button class="ghost-button" id="logoutSwitchBtn">🚪 登出切換帳號</button>
+        </div>
+      </article>
+
+      ${showDemoSwitcher ? `
+      <article class="feature-card">
+        <h3>🧪 測試專用：一鍵切換三大職業試玩號</h3>
+        <p>方便即時測試戰士近戰、弓手 1–3 格距離增傷、以及法師魔力普攻 vs 法杖近攻：</p>
+        <div class="action-row">
+          <button class="ghost-button switch-demo-btn" data-demo="demo">⚙️ demo (LV25 戰士)</button>
+          <button class="ghost-button switch-demo-btn" data-demo="demo1">🏹 demo1 (LV25 弓手)</button>
+          <button class="ghost-button switch-demo-btn" data-demo="demo2">⚗️ demo2 (LV25 法師)</button>
+        </div>
+      </article>` : ''}
+
+      ${state.teacher ? `
+      <article class="feature-card">
+        <h3>👨‍🏫 教師頭像管理台</h3>
+        <p>輸入學生學號（如 s23070012）即可強制重置其不當頭像，或禁止其再次上傳：</p>
+        <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
+          <input id="adminTargetSid" placeholder="輸入學號 s23..." style="background:#071522;border:1px solid #2a506d;color:#fff;padding:7px" />
+          <button class="ghost-button" id="adminResetAvatarBtn">🧹 重置頭像</button>
+          <button class="ghost-button danger-btn" id="adminBanAvatarBtn">🚫 重置並禁止上傳</button>
+        </div>
+      </article>` : ''}
+    </div>
+  `;
+}
+
+async function deleteAndRebuildCharacter() {
+  openConfirm(
+    tx('⚠️ 確定刪除角色重練？', 'Delete & Rebuild Character?'),
+    tx(`確定要刪除目前的 LV.${state.player.rpg.level} 角色重頭開始嗎？（你的自習積分 ${state.player.points} P 會安全保留，但等級、配點、裝備與樓層進度將歸零重選職業！）`, 'Your Points will be kept, but level, stats and gear will be reset to LV 1. Proceed?'),
+    async () => {
+      const keepSubs = state.player.rpg.enrolledSubjects || ['PHY', 'CHEM'];
+      const keepAvatar = state.player.rpg.avatar || null;
+      const keepBan = Boolean(state.player.rpg.avatarBanned);
+      const keepDiscount = state.player.rpg.weeklyDiscountWeek || '';
+
+      state.dungeon = null;
+      state.player.gold = 150;
+      state.player.rpg = defaultRpg();
+      state.player.rpg.enrolledSubjects = keepSubs;
+      state.player.rpg.avatar = keepAvatar;
+      state.player.rpg.avatarBanned = keepBan;
+      state.player.rpg.weeklyDiscountWeek = keepDiscount;
+      state.activeFacility = 'dungeon';
+      await cloudSave();
+      showTown();
+      showToast(tx('♻️ 角色已重置！請重新選擇你的理科職業！', 'Character reset! Choose your new class!'), 'loot');
+    }
+  );
+}
+
+// ==================== 迷宮即時配點（含 HP+12 / MP+4）與換裝彈窗 ====================
 function openQuickStatModal() {
   if (!state.player?.rpg) return;
   const p = state.player.rpg;
   const st = stats();
-  const labels = {
-    str: 'STR 力量 (物攻)', vit: 'VIT 耐力 (物防/HP)',
-    agi: 'AGI 速度 (閃避)', int: 'INT 魔力 (魔攻)',
-    spr: 'SPR 精神 (魔防/回魔)', luk: 'LUK 幸運 (爆擊/掉寶)'
-  };
   openCustomModal(`
     <div class="section-heading compact">
-      <div><span class="eyebrow">IN-DUNGEON STATS</span><h3>📊 迷宮即時配點（可用點數：${p.unspentStatPoints}）</h3></div>
+      <div><span class="eyebrow">IN-DUNGEON STATS</span><h3>📊 即時配點（可用點數：${p.unspentStatPoints}）</h3></div>
       <button class="ghost-button close-custom-modal">✕ 關閉</button>
     </div>
-    <p class="muted" style="font-size:12px;margin:0 0 8px">物攻 ${st.phyAtk} ｜ 魔攻 ${st.magAtk} ｜ 物防 ${st.phyDef} ｜ 魔防 ${st.magDef} ｜ 爆擊 ${Math.round(st.crit * 100)}% ｜ 閃避 ${Math.round(st.dodge * 100)}%</p>
+    <p class="muted" style="font-size:12px;margin:0 0 8px">HP ${st.maxHp} ｜ MP ${st.maxMp} ｜ 物攻 ${st.phyAtk} ｜ 魔攻 ${st.magAtk} ｜ 物防 ${st.phyDef} ｜ 魔防 ${st.magDef}</p>
     <div class="stat-grid">
-      ${Object.entries(labels).map(([k, lbl]) => `
+      ${STAT_META.map(([k, lbl]) => `
         <div class="stat-line">
           <span><small style="color:#8daac1;display:block">${lbl}</small><b>${p.baseStats[k]}</b></span>
-          <button class="primary-button modal-add-stat" data-stat="${k}" ${p.unspentStatPoints > 0 ? '' : 'disabled'}>+1</button>
+          <button class="primary-button modal-add-stat" data-stat="${k}" ${p.unspentStatPoints > 0 ? '' : 'disabled'}>+${STAT_GAIN[k]}</button>
         </div>
       `).join('')}
     </div>
   `);
 }
 
-// 迷宮內操作 2：即時換裝與腰帶裝備整理彈窗 (#quickEquip)
 function openQuickEquipModal() {
   if (!state.player?.rpg) return;
   const p = state.player.rpg;
@@ -788,11 +1059,8 @@ function equipFromSource(source, idx) {
   delete cleanNew.lootedInRun;
   p.equipment[picked.slot] = cleanNew;
 
-  if (oldEquipped) {
-    list[idx] = source === 'belt' ? { ...oldEquipped, kind: 'equip' } : oldEquipped;
-  } else {
-    list.splice(idx, 1);
-  }
+  if (oldEquipped) list[idx] = source === 'belt' ? { ...oldEquipped, kind: 'equip' } : oldEquipped;
+  else list.splice(idx, 1);
 
   const newSt = stats();
   if (newSt.maxHp > prevMaxHp) p.hp = Math.min(newSt.maxHp, (p.hp ?? prevMaxHp) + (newSt.maxHp - prevMaxHp));
@@ -811,7 +1079,14 @@ function renderAll() {
   p.hp = Math.min(st.maxHp, p.hp ?? st.maxHp);
   p.mp = Math.min(st.maxMp, p.mp ?? st.maxMp);
 
-  $('#playerAvatar').textContent = p.job ? JOBS[p.job].icon : '⚗️';
+  const avEl = $('#playerAvatar');
+  if (avEl) {
+    avEl.title = tx('點擊上傳或更換像素頭像', 'Click to customize pixel avatar');
+    avEl.innerHTML = p.avatar && String(p.avatar).startsWith('data:image/')
+      ? `<img src="${p.avatar}" alt="avatar" />`
+      : (p.job ? JOBS[p.job].icon : '⚗️');
+  }
+
   $('#playerName').textContent = `${state.player.class ? state.player.class + ' ' : ''}${state.player.name}` + (p.prestige ? ' ' + '⭐'.repeat(Math.min(5, p.prestige)) : '');
   $('#playerMeta').textContent = p.job ? `LV ${p.level} ${tx(JOBS[p.job].zh, JOBS[p.job].en)} [${(p.enrolledSubjects || []).join('+')}]` : tx('LV 1 未選擇職業', 'LV 1 Unassigned');
   $('#hpText').textContent = `${Math.max(0, Math.round(p.hp))} / ${st.maxHp}`;
@@ -822,11 +1097,17 @@ function renderAll() {
   $('#goldText').textContent = state.player.gold;
   $('#pointsText').textContent = `${state.player.points} P`;
 
+  const atkHint = $('#rangedAtkHint');
+  if (atkHint && p.job) {
+    atkHint.textContent = p.job === 'WARRIOR' ? '近戰 1格 (110%物攻)' : p.job === 'RANGER' ? '1-3格光箭 (越遠越痛)' : '1-3格魔彈 (魔力成正比)';
+  }
+
   $$('.facility').forEach((btn) => btn.classList.toggle('active', btn.dataset.facility === state.activeFacility));
   if (state.view === 'town') {
     const panel = $('#townPanel');
     if (panel) {
-      if (state.activeFacility === 'loadout' || state.activeFacility === 'characters') renderLoadout(panel);
+      if (state.activeFacility === 'characters') renderCharacterManager(panel);
+      else if (state.activeFacility === 'loadout') renderLoadout(panel);
       else if (state.activeFacility === 'shop') renderShop(panel);
       else if (state.activeFacility === 'tavern') renderTavern(panel);
       else renderDungeonGate(panel);
@@ -844,7 +1125,7 @@ function renderDungeonGate(panel) {
       <div class="town-card-grid">${Object.entries(JOBS).map(([id, j]) => `
         <article class="feature-card">
           <h3>${j.icon} ${tx(j.zh, j.en)}</h3>
-          <p>HP ${j.stats.hp} ｜ MP ${j.stats.mp}<br/>${id === 'WARRIOR' ? '近戰重擊、慣性護盾與範圍吸怪' : id === 'RANGER' ? '遠程折射狙擊、高閃避與電磁麻痺' : '十字焰色魔法、酸鹼治療與大範圍核爆'}</p>
+          <p>HP ${j.stats.hp} ｜ MP ${j.stats.mp}<br/>${id === 'WARRIOR' ? '近戰 1 格高防重擊、慣性護盾與大範圍吸怪' : id === 'RANGER' ? '1–3 格遠程光箭（越遠傷害越高）、高閃避與電磁麻痺' : '1–3 格魔力普攻（近遠皆可發射）＋ 貼身力量杖擊 ＋ 範圍元素魔法'}</p>
           <div class="action-row"><button class="primary-button choose-job" data-job="${id}">${tx('選擇此職業', 'Select Class')}</button></div>
         </article>`).join('')}</div>`;
     return;
@@ -856,10 +1137,10 @@ function renderDungeonGate(panel) {
   if (!checkpoints.includes(state.selectedFloor)) state.selectedFloor = checkpoints[checkpoints.length - 1];
 
   const discount = p.weeklyDiscountWeek !== hkWeek();
-  const cost = state.teacher ? 0 : (discount ? 5 : 10);
+  const cost = (state.teacher || isDemoSid(state.sid)) ? 0 : (discount ? 5 : 10);
 
   panel.innerHTML = `<div class="section-heading"><div><span class="eyebrow">EXPEDITION GATE</span><h2>⛩️ ${tx('進入百層迷宮', 'Enter Dungeon')}</h2></div>
-    <span class="status-pill ${discount ? 'online' : 'offline'}">${state.teacher ? '教師免積分' : (discount ? '🎁 本週首局半價 5 P' : '常規入場 10 P')}</span></div>
+    <span class="status-pill ${discount ? 'online' : 'offline'}">${cost === 0 ? '測試／教師免積分' : (discount ? '🎁 本週首局半價 5 P' : '常規入場 10 P')}</span></div>
     <div class="town-card-grid">
       <article class="feature-card">
         <h3>🧭 ${tx('選擇出發樓層（每 5 層存檔點）', 'Select Checkpoint Floor')}</h3>
@@ -873,8 +1154,8 @@ function renderDungeonGate(panel) {
         </div>
       </article>
       <article class="feature-card">
-        <h3>⚡ ${tx('戰鬥與撤退規則', 'Combat & Retreat Rules')}</h3>
-        <p>• 普通小怪普攻<b>免答題</b>直接揮刀；施放<b>技能、爆擊或打 BOSS</b> 觸發 12 秒理科題！<br/>• 拾獲裝備會直接放入<b>8 格腰帶</b>，點擊即可即時穿戴。<br/>• 每層樓梯旁均有<b>💠回城傳送陣</b>可全額存檔。</p>
+        <h3>🎯 ${tx('距離與普攻操作指南', 'Range & Attack Guide')}</h3>
+        <p>• <b>按 F 鍵 ／ 點擊「🎯 普攻」／ 直接點擊畫布怪物</b>：弓手與法師可在 <b>1–3 格</b> 發動普攻！<br/>• <b>弓手</b>：1格(75%) → 2格(100%) → 3格(125% 越遠越痛)。<br/>• <b>法師</b>：按普攻發射<b>魔力彈(INT, 1–3格皆可)</b>；方向鍵直接撞怪則用<b>力量杖擊(STR)</b>！</p>
       </article>
     </div>`;
 }
@@ -891,11 +1172,11 @@ function renderLoadout(panel) {
     <div class="town-card-grid">
       <article class="feature-card">
         <h3>📊 8 大屬性自由配點（可用：${p.unspentStatPoints}）</h3>
-        <div class="stat-grid">${['str', 'vit', 'agi', 'int', 'spr', 'luk'].map((k) => `
-          <div class="stat-line"><span>${k.toUpperCase()}</span><b>${p.baseStats[k]}</b>
-          <button class="ghost-button add-stat" data-stat="${k}" ${p.unspentStatPoints ? '' : 'disabled'}>+1</button></div>`).join('')}
+        <div class="stat-grid">${STAT_META.map(([k, lbl]) => `
+          <div class="stat-line"><span><small style="color:#8daac1;display:block">${lbl}</small><b>${p.baseStats[k]}</b></span>
+          <button class="ghost-button add-stat" data-stat="${k}" ${p.unspentStatPoints ? '' : 'disabled'}>+${STAT_GAIN[k]}</button></div>`).join('')}
         </div>
-        <div style="margin-top:10px;display:flex;justify-content:space-between;align-items:center">
+        <div style="margin-top:10px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">
           <span class="muted" style="font-size:12px">武器：<b>${escapeHtml(equipSummary(eq.weapon))}</b><br/>防具：<b>${escapeHtml(equipSummary(eq.armor))}</b></span>
           <button class="ghost-button" id="townManageEquip">🎒 更換裝備 (${(p.inventory || []).length + (p.belt || []).filter((x) => x.kind === 'equip').length})</button>
         </div>
@@ -953,17 +1234,19 @@ function renderShop(panel) {
     </div>`;
 }
 
-// 渲染單條留言（統一顯示：人 / 時間 / 留言內容）
 function renderChatEntryHtml(c, allowDelete = false) {
   const star = c.prestige ? `⭐${c.prestige} ` : '';
   const cls = c.class ? `${escapeHtml(c.class)} ` : '';
-  const jobStr = c.job && JOBS[c.job] ? `${JOBS[c.job].zh} ` : (c.job ? `${escapeHtml(c.job)} ` : '');
+  const jobStr = c.job && JOBS[c.job] ? `${JOBS[c.job].zh} ` : '';
   const who = `${star}${cls}${escapeHtml(c.name || '同學')} (${jobStr}LV.${c.level || 1})`;
   const timeStr = formatChatTime(c);
   return `<div class="chat-item">
     <div class="chat-meta">
-      <span class="chat-author">👤 ${who}</span>
-      <span class="chat-time">${timeStr}${allowDelete && state.teacher ? ` <button class="ghost-button delete-chat" style="padding:2px 6px;font-size:10px" data-ts="${c.ts || ''}" data-id="${escapeHtml(c.id || '')}">🗑️</button>` : ''}</span>
+      <span class="chat-author">${renderAvatarHtml(c.avatar, c.job)}${who}</span>
+      <span class="chat-time">${timeStr}
+        ${allowDelete && state.teacher && c.sid ? `<button class="ghost-button reset-user-avatar" title="重置此學生頭像" style="padding:2px 5px;font-size:10px" data-sid="${escapeHtml(c.sid)}">🚫頭像</button>` : ''}
+        ${allowDelete && state.teacher ? `<button class="ghost-button delete-chat" title="刪除此留言" style="padding:2px 5px;font-size:10px" data-ts="${c.ts || ''}" data-id="${escapeHtml(c.id || '')}">🗑️</button>` : ''}
+      </span>
     </div>
     <p class="chat-body">${escapeHtml(c.text)}</p>
   </div>`;
@@ -978,10 +1261,13 @@ function renderTavern(panel) {
     <div class="town-card-grid">
       <article class="feature-card">
         <h3>🏆 全校迷宮英雄榜（Top 10）</h3>
-        ${ranks.length ? ranks.map((r, i) => `<div class="stat-line" style="margin-bottom:6px"><span>#${i + 1} ${r.prestige ? '⭐'.repeat(r.prestige) : ''}${escapeHtml(r.class || '')} ${escapeHtml(r.name)}</span><b>${r.floor || 0}F (LV.${r.level || 1})</b></div>`).join('') : '<p class="muted">尚無雲端排行紀錄，成為第一位通關者吧！</p>'}
+        ${ranks.length ? ranks.map((r, i) => `<div class="stat-line" style="margin-bottom:6px">
+          <span style="display:flex;align-items:center">#${i + 1}&nbsp;${renderAvatarHtml(r.avatar, r.job)}${r.prestige ? '⭐'.repeat(r.prestige) : ''}${escapeHtml(r.class || '')} ${escapeHtml(r.name)}</span>
+          <span><b>${r.floor || 0}F (LV.${r.level || 1})</b>${state.teacher && r.sid ? ` <button class="ghost-button reset-user-avatar" style="padding:2px 5px;font-size:10px" data-sid="${escapeHtml(r.sid)}">🚫頭像</button>` : ''}</span>
+        </div>`).join('') : '<p class="muted">尚無雲端排行紀錄，成為第一位通關者吧！</p>'}
       </article>
       <article class="feature-card">
-        <h3>💬 攻略留言板（永久保存・顯示發言人與時間）</h3>
+        <h3>💬 攻略留言板（永久保存・顯示頭像／人／時間）</h3>
         <div class="chat-box">${chats.length ? chats.map((c) => renderChatEntryHtml(c, true)).join('') : '<p class="muted">尚未有留言，分享你的 BOSS 攻略吧！</p>'}</div>
         <div class="chat-compose" style="margin-top:10px;display:flex;gap:8px">
           <input id="chatInput" maxlength="40" placeholder="輸入留言心得（最多 40 字）…" style="flex:1;background:#071522;border:2px solid #2a506d;color:#eff8ff;padding:8px" />
@@ -1026,6 +1312,7 @@ async function sendChatMessage(inputSelector) {
     job: state.player.rpg.job || 'LAB',
     level: state.player.rpg.level || 1,
     prestige: state.player.rpg.prestige || 0,
+    avatar: state.player.rpg.avatar || null,
     text: txt,
     ts: nowTs
   };
@@ -1035,14 +1322,12 @@ async function sendChatMessage(inputSelector) {
   renderSideChat();
   if (state.view === 'town' && state.activeFacility === 'tavern') renderTavern($('#townPanel'));
 
-  // 雙重永久寫入：同時存入 RTDB 與 Firestore meta/rpgChat！
   if (state.firebase?.rtdb && state.firebase?.rtdbPush) {
     try { await state.firebase.rtdbPush(state.firebase.rtdbRef(state.firebase.rtdb, 'lobbyChat/messages'), msg); } catch (e) {}
   }
   await syncChatToFirestore();
 }
 
-// 8 格腰帶渲染（拾到的裝備與藥水同框顯示，不足 8 格補齊暗色空格！）
 function renderBelt() {
   const box = $('#beltSlots');
   if (!box || !state.player) return;
@@ -1085,12 +1370,13 @@ async function startRun() {
   if (state.dungeon) { enterDungeonView(); return; }
 
   const discount = p.weeklyDiscountWeek !== hkWeek();
-  const cost = state.teacher ? 0 : (discount ? 5 : 10);
-  if (!state.teacher && state.player.points < cost) {
+  const freeMode = state.teacher || isDemoSid(state.sid);
+  const cost = freeMode ? 0 : (discount ? 5 : 10);
+  if (!freeMode && state.player.points < cost) {
     alert(tx(`積分不足（需要 ${cost} P，目前 ${state.player.points} P）！請先回物理／化學自習平台完成課題練習賺取積分。`, `Not enough points (${cost} P required).`));
     return;
   }
-  if (!state.teacher) {
+  if (!freeMode) {
     state.player.points -= cost;
     if (discount) p.weeklyDiscountWeek = hkWeek();
   }
@@ -1259,6 +1545,55 @@ function finishQuiz(correct, timeout = false) {
   }
 }
 
+// 視線檢查（防止普通弓箭／魔彈直接隔著厚石牆穿牆射怪；折射狙擊技能則可無視障礙）
+function hasLineOfSight(grid, x0, y0, x1, y1) {
+  let dx = Math.abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
+  let dy = -Math.abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
+  let err = dx + dy, cx = x0, cy = y0;
+  while (true) {
+    if (cx === x1 && cy === y1) return true;
+    if (!(cx === x0 && cy === y0) && grid[cy]?.[cx] !== 1) return false;
+    const e2 = 2 * err;
+    if (e2 >= dy) { err += dy; cx += sx; }
+    if (e2 <= dx) { err += dx; cy += sy; }
+  }
+}
+
+// ==================== 核心戰鬥：1～3 格距離普攻 & 法師雙模式（撞擊力量 vs 普攻魔力） ====================
+function triggerActiveNormalAttack(specificEnemy = null) {
+  if (!state.dungeon || !$('#modalLayer')?.classList.contains('hidden')) return;
+  const d = state.dungeon;
+  const job = state.player.rpg.job || 'WARRIOR';
+  const maxRange = job === 'WARRIOR' ? 1 : 3;
+
+  let target = specificEnemy;
+  if (target) {
+    const dist = Math.max(Math.abs(target.x - d.player.x), Math.abs(target.y - d.player.y));
+    if (dist > maxRange) {
+      showToast(tx(`目標超出普攻射程（上限 ${maxRange} 格）！`, `Out of range (max ${maxRange} tiles)!`), 'bad');
+      return;
+    }
+    if (dist > 1 && !hasLineOfSight(d.grid, d.player.x, d.player.y, target.x, target.y)) {
+      showToast(tx('視線被牆壁阻擋！（弓手「折射狙擊」可隔牆命中）', 'Blocked by wall!'), 'bad');
+      return;
+    }
+  } else {
+    const candidates = d.enemies
+      .map((e) => ({ e, dist: Math.max(Math.abs(e.x - d.player.x), Math.abs(e.y - d.player.y)) }))
+      .filter((x) => x.dist <= maxRange && (x.dist <= 1 || hasLineOfSight(d.grid, d.player.x, d.player.y, x.e.x, x.e.y)))
+      .sort((a, b) => a.dist - b.dist || a.e.hp - b.e.hp);
+
+    if (!candidates.length) {
+      showToast(tx(`射程（${maxRange} 格）內沒有可攻擊目標！`, `No enemy within ${maxRange} tiles!`), 'bad');
+      return;
+    }
+    target = candidates[0].e;
+  }
+
+  // 按主動普攻鍵／點擊怪物：法師固定使用「奧術魔彈（與魔力 INT 成正比，1~3格皆可發射！）」
+  attackEnemy(target, d.floor % 5 === 0, 'active');
+}
+
 function move(dir) {
   if (!state.dungeon || !$('#modalLayer')?.classList.contains('hidden')) return;
   const delta = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0], wait: [0, 0] }[dir];
@@ -1267,8 +1602,9 @@ function move(dir) {
   const nx = d.player.x + delta[0], ny = d.player.y + delta[1];
   const enemy = d.enemies.find((e) => e.x === nx && e.y === ny);
 
-  if (enemy) {
-    attackEnemy(enemy, d.floor % 5 === 0);
+  if (enemy && dir !== 'wait') {
+    // 方向鍵撞向相鄰 1 格怪物：近身碰撞（法師撞怪使用「力量 STR 法杖敲擊」）
+    attackEnemy(enemy, d.floor % 5 === 0, 'bump');
     return;
   }
   if (dir !== 'wait' && d.grid[ny]?.[nx] !== 1) return;
@@ -1295,14 +1631,50 @@ function move(dir) {
   renderDungeon();
 }
 
-function attackEnemy(enemy, isBoss) {
+function attackEnemy(enemy, isBoss, mode = 'active') {
   const st = stats();
+  const p = state.player.rpg;
+  const d = state.dungeon;
+  const job = p.job || 'WARRIOR';
+  const gridDist = Math.max(1, Math.max(Math.abs(enemy.x - d.player.x), Math.abs(enemy.y - d.player.y)));
   const isCrit = Math.random() < st.crit;
-  const baseAtk = state.player.rpg.job === 'MAGE' ? st.magAtk : st.phyAtk;
 
-  const execHit = (mult, label) => {
-    const dmg = Math.max(1, Math.floor(baseAtk * mult * (0.92 + Math.random() * 0.16)));
-    dealDamage(enemy, dmg, label);
+  // 計算基礎攻擊與距離倍率
+  let baseAtk = st.phyAtk;
+  let distMult = 1.0;
+  let atkName = '普攻';
+  let projStyle = null;
+
+  if (job === 'WARRIOR') {
+    baseAtk = st.phyAtk;
+    distMult = 1.1; // 戰士 1 格紮實斬擊
+    atkName = '重劍揮斬';
+  } else if (job === 'RANGER') {
+    baseAtk = st.phyAtk;
+    // 弓手距離曲線：1格貼身 75%，2格 100%，3格狙擊 125%（天賦 B2 再額外加成）
+    const talentDistBonus = (p.talents?.B2 || 0) * 0.08 * Math.max(0, gridDist - 1);
+    distMult = (gridDist === 1 ? 0.75 : gridDist === 2 ? 1.0 : 1.25) + talentDistBonus;
+    atkName = gridDist === 1 ? '近身短弓刺(75%)' : `光電射擊(${gridDist}格 ${Math.round(distMult * 100)}%)`;
+    if (gridDist >= 1) projStyle = 'arrow';
+  } else if (job === 'MAGE') {
+    if (mode === 'bump' && gridDist === 1) {
+      // 方向鍵撞怪：法師用力量 STR 法杖近攻
+      baseAtk = st.phyAtk;
+      distMult = 1.0;
+      atkName = '法杖近攻(STR)';
+    } else {
+      // 按 F / 點擊怪物 / 普攻掣：法師用魔力 INT 發射奧術魔彈（1~3 格皆可用！）
+      baseAtk = st.magAtk;
+      distMult = gridDist === 1 ? 0.90 : gridDist === 2 ? 1.15 : 0.95;
+      atkName = `奧術魔彈(${gridDist}格 ${Math.round(distMult * 100)}%魔力)`;
+      projStyle = 'magic';
+    }
+  }
+
+  const execHit = (quizMult, suffix = '') => {
+    if (projStyle) spawnProjectileFx(d.player.x, d.player.y, enemy.x, enemy.y, projStyle);
+    const dmg = Math.max(1, Math.floor(baseAtk * distMult * quizMult * (0.93 + Math.random() * 0.14)));
+    dealDamage(enemy, dmg, suffix ? `${atkName}・${suffix}` : atkName);
     updateCooldowns();
     enemyTurn();
     renderAll();
@@ -1310,9 +1682,13 @@ function attackEnemy(enemy, isBoss) {
   };
 
   if (isBoss || isCrit) {
-    askQuiz('attack', () => execHit(isCrit ? 1.65 : 1.1, isCrit ? '⚡ 爆擊共鳴' : '精準直擊'), () => execHit(0.55, '偏折輕傷'));
+    askQuiz(
+      'attack',
+      () => execHit(isCrit ? 1.65 : 1.1, isCrit ? '⚡爆擊共鳴' : '精準共鳴'),
+      () => execHit(0.55 + (job === 'MAGE' && p.talents?.B3 ? 0.1 : 0), '偏折')
+    );
   } else {
-    execHit(1.0, '普攻');
+    execHit(1.0);
   }
 }
 
@@ -1333,7 +1709,7 @@ function useSkill(skillId) {
 
     if (skill[5] === 0) {
       if (skillId === 'm_2') {
-        const heal = Math.floor(st.maxHp * (fullPower ? 0.42 : 0.16));
+        const heal = Math.floor(st.maxHp * (fullPower ? 0.42 : 0.16) * (1 + (p.talents?.A1 || 0) * 0.25));
         p.hp = Math.min(st.maxHp, p.hp + heal);
         floatText(state.dungeon.player.x, state.dungeon.player.y, `+${heal}`, 'heal');
         log(tx(`${skill[1]} 回復了 ${heal} HP！`, `Restored ${heal} HP!`), 'good');
@@ -1342,7 +1718,7 @@ function useSkill(skillId) {
         log(tx(`${skill[1]} 展開了 ${p.shield} 點護盾！`, `Shield +${p.shield}!`), 'good');
       }
     } else {
-      const range = job === 'WARRIOR' ? 2 : 4;
+      const range = job === 'WARRIOR' ? (skillId === 'w_7' ? 3 : 2) : 4;
       const targets = state.dungeon.enemies.filter((e) => Math.abs(e.x - state.dungeon.player.x) <= range && Math.abs(e.y - state.dungeon.player.y) <= range);
       if (!targets.length && state.dungeon.enemies.length) {
         showToast(tx('射程內沒有敵人！', 'No enemy in range!'), 'bad');
@@ -1356,6 +1732,7 @@ function useSkill(skillId) {
       const base = job === 'MAGE' ? st.magAtk : st.phyAtk;
       const maxTargets = ['w_3', 'w_7', 'r_3', 'r_4', 'r_6', 'm_1', 'm_3', 'm_4', 'm_7'].includes(skillId) ? 5 : 1;
       targets.slice(0, maxTargets).forEach((e) => {
+        if (job !== 'WARRIOR') spawnProjectileFx(state.dungeon.player.x, state.dungeon.player.y, e.x, e.y, job === 'RANGER' ? 'arrow' : 'magic');
         const dmg = Math.max(1, Math.floor(base * mult));
         dealDamage(e, dmg, skill[1]);
         if (skillId === 'w_4' && fullPower) p.hp = Math.min(st.maxHp, p.hp + Math.floor(dmg * 0.3));
@@ -1369,7 +1746,6 @@ function useSkill(skillId) {
   askQuiz('skill', () => runSkill(true), () => runSkill(false));
 }
 
-// 拾獲裝備直接放入 8 格腰帶！
 function putLootIntoBelt(drop) {
   const p = state.player.rpg;
   const equipEntry = { ...drop, kind: 'equip', lootedInRun: true };
@@ -1457,7 +1833,7 @@ function levelUp() {
     const st = stats();
     p.hp = st.maxHp;
     p.mp = st.maxMp;
-    log(tx(`🎉 升級！達到 LV ${p.level}（獲得 2 點配點，可點右側「配點」立即強化）！`, `🎉 Level Up! LV ${p.level}!`), 'gold');
+    log(tx(`🎉 升級！達到 LV ${p.level}（獲得 2 點配點，可加到 HP/MP 或六圍）！`, `🎉 Level Up! LV ${p.level}!`), 'gold');
   }
 }
 
@@ -1501,7 +1877,7 @@ function enemyTurn() {
     }
   }
 
-  p.mp = Math.min(st.maxMp, (p.mp ?? st.maxMp) + Math.max(1, Math.floor(st.spr * 0.15)));
+  p.mp = Math.min(st.maxMp, (p.mp ?? st.maxMp) + Math.max(1, Math.floor(st.spr * 0.15) + (p.job === 'MAGE' && p.talents?.A3 ? p.talents.A3 * 3 : 0)));
   if (p.hp <= 0) {
     const revIdx = (p.belt || []).findIndex((x) => x.kind === 'item' && x.type === 'revive' && x.qty > 0);
     if (revIdx >= 0) {
@@ -1523,11 +1899,9 @@ async function settleRun(died = false) {
   state.player.gold = (Number(state.player.gold) || 0) + earnedGold;
 
   if (died) {
-    // 死亡懲罰：身上已穿戴裝備 100% 保留；僅本趟腰帶內尚未穿戴的戰利品消失
     p.belt = (p.belt || []).filter((x) => !x.lootedInRun);
     p.inventory = (p.inventory || []).filter((x) => !x.inOverflow);
   } else {
-    // 安全回城：保留所有拾獲裝備並清除本局標記
     p.belt = (p.belt || []).map((x) => { const copy = { ...x }; delete copy.lootedInRun; return copy; });
     p.inventory = (p.inventory || []).map((x) => { const copy = { ...x }; delete copy.lootedInRun; delete copy.inOverflow; return copy; });
     p.highestClearedFloor = Math.max(p.highestClearedFloor || 0, d.floor);
@@ -1558,12 +1932,7 @@ async function winRun() {
 function useBelt(index) {
   const slot = state.player?.rpg?.belt?.[index];
   if (!slot) return;
-
-  // 若點擊的是腰帶內的「裝備」，直接打開換裝管理視窗或穿戴！
-  if (slot.kind === 'equip' || slot.slot) {
-    openQuickEquipModal();
-    return;
-  }
+  if (slot.kind === 'equip' || slot.slot) { openQuickEquipModal(); return; }
 
   if (state.view !== 'dungeon') {
     showToast(tx('消耗品請在迷宮探索中使用', 'Use potions inside the dungeon'), 'bad');
@@ -1593,6 +1962,8 @@ function bindEvents() {
   $('#loginButton')?.addEventListener('click', login);
   $('#pinInput')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') login(); });
   $('#teacherButton')?.addEventListener('click', teacherLogin);
+  $('#playerAvatar')?.addEventListener('click', () => { if (state.player) openAvatarModal(); });
+
   $('#langToggle')?.addEventListener('click', () => {
     state.lang = state.lang === 'zh' ? 'en' : 'zh';
     localStorage.setItem('hoyu.lang', state.lang);
@@ -1603,7 +1974,20 @@ function bindEvents() {
   $('#confirmYes')?.addEventListener('click', () => { const fn = state.confirmYes; closeModals(); if (fn) fn(); });
   $('#confirmNo')?.addEventListener('click', () => { const fn = state.confirmNo; closeModals(); if (fn) fn(); });
 
-  // 迷宮內操作按鈕綁定：視角切換、即時配點、即時換裝、留言送出
+  // 直接點擊迷宮畫布上的怪物即可發動 1~3 格普攻！
+  $('#dungeonCanvas')?.addEventListener('click', (ev) => {
+    if (!state.dungeon || !$('#modalLayer')?.classList.contains('hidden')) return;
+    const c = $('#dungeonCanvas');
+    const rect = c.getBoundingClientRect();
+    const d = state.dungeon;
+    const view = d.zoomOut ? 13 : 9;
+    const half = (view - 1) / 2;
+    const gx = Math.round(d.player.x - half + ((ev.clientX - rect.left) / rect.width) * view - 0.5);
+    const gy = Math.round(d.player.y - half + ((ev.clientY - rect.top) / rect.height) * view - 0.5);
+    const clickedEnemy = d.enemies.find((e) => e.x === gx && e.y === gy);
+    if (clickedEnemy) triggerActiveNormalAttack(clickedEnemy);
+  });
+
   $('#mapButton')?.addEventListener('click', () => {
     if (!state.dungeon) return;
     state.dungeon.zoomOut = !state.dungeon.zoomOut;
@@ -1626,7 +2010,10 @@ function bindEvents() {
     if (e.target.id === 'chatInput' && e.key === 'Enter') { sendChatMessage('#chatInput'); return; }
     if (state.view !== 'dungeon' || !$('#modalLayer')?.classList.contains('hidden')) return;
     if (['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) return;
+
     if (e.key === 'm' || e.key === 'M') { state.dungeon.zoomOut = !state.dungeon.zoomOut; renderDungeon(); return; }
+    if (['f', 'F', 'j', 'J', 'Enter'].includes(e.key)) { e.preventDefault(); triggerActiveNormalAttack(); return; }
+
     const keyMap = { ArrowUp: 'up', w: 'up', W: 'up', ArrowDown: 'down', s: 'down', S: 'down', ArrowLeft: 'left', a: 'left', A: 'left', ArrowRight: 'right', d: 'right', D: 'right', ' ': 'wait' };
     if (keyMap[e.key]) { e.preventDefault(); move(keyMap[e.key]); }
     if (['1', '2', '3', '4'].includes(e.key)) {
@@ -1641,19 +2028,70 @@ function bindEvents() {
 
     if (tEl.classList.contains('close-custom-modal')) { closeModals(); return; }
     if (tEl.id === 'townManageEquip') { openQuickEquipModal(); return; }
+    if (tEl.id === 'openAvatarStudioBtn') { openAvatarModal(); return; }
+    if (tEl.id === 'deleteRebuildCharBtn') { deleteAndRebuildCharacter(); return; }
+    if (tEl.id === 'logoutSwitchBtn') {
+      state.dungeon = null; state.player = null; showScreen('loginScreen'); return;
+    }
+    if (tEl.classList.contains('switch-demo-btn')) {
+      loginDemoByKey(tEl.dataset.demo);
+      return;
+    }
+
+    // 頭像濾鏡切換與儲存
+    if (tEl.classList.contains('avatar-mode-btn')) {
+      state.avatarFilterMode = tEl.dataset.mode;
+      $$('.avatar-mode-btn').forEach((b) => b.classList.toggle('active', b.dataset.mode === state.avatarFilterMode));
+      if (state.avatarDraftSource) {
+        const dataUrl = processAvatarCanvas(state.avatarDraftSource, state.avatarFilterMode);
+        $('#avatarPreviewBox').innerHTML = `<img id="draftAvatarImg" src="${dataUrl}" style="width:100%;height:100%;object-fit:cover;image-rendering:pixelated"/>`;
+      }
+      return;
+    }
+    if (tEl.id === 'saveAvatarBtn') {
+      const draftImg = $('#draftAvatarImg');
+      if (!draftImg?.src) { showToast(tx('請先選擇一張相片！', 'Select an image first!'), 'bad'); return; }
+      state.player.rpg.avatar = draftImg.src;
+      state.avatarDraftSource = null;
+      await cloudSave();
+      closeModals();
+      renderAll();
+      showToast(tx('✨ 像素頭像已更新！', 'Avatar saved!'), 'loot');
+      return;
+    }
+    if (tEl.id === 'clearOwnAvatarBtn') {
+      state.player.rpg.avatar = null;
+      state.avatarDraftSource = null;
+      await cloudSave();
+      closeModals();
+      renderAll();
+      showToast(tx('已恢復預設職業圖示', 'Default icon restored'), 'loot');
+      return;
+    }
+
+    // 教師一鍵重置／封鎖學生頭像
+    if (tEl.classList.contains('reset-user-avatar')) {
+      const targetSid = tEl.dataset.sid;
+      if (confirm(`確定強制重置學生 ${targetSid} 的頭像嗎？`)) await teacherResetStudentAvatar(targetSid, false);
+      return;
+    }
+    if (tEl.id === 'adminResetAvatarBtn') {
+      const targetSid = $('#adminTargetSid')?.value.trim();
+      if (targetSid) await teacherResetStudentAvatar(targetSid, false);
+      return;
+    }
+    if (tEl.id === 'adminBanAvatarBtn') {
+      const targetSid = $('#adminTargetSid')?.value.trim();
+      if (targetSid && confirm(`確定重置並永久禁止 ${targetSid} 上傳自訂頭像嗎？`)) await teacherResetStudentAvatar(targetSid, true);
+      return;
+    }
 
     if (tEl.classList.contains('modal-add-stat')) {
-      const k = tEl.dataset.stat, p = state.player.rpg;
-      if (p.unspentStatPoints > 0) {
-        const oldMax = stats().maxHp;
-        p.baseStats[k]++;
-        p.unspentStatPoints--;
-        const newMax = stats().maxHp;
-        if (newMax > oldMax) p.hp = (p.hp ?? oldMax) + (newMax - oldMax);
-        saveLocal();
-        renderAll();
-        openQuickStatModal();
-      }
+      if (applyStatPoint(tEl.dataset.stat)) { renderAll(); openQuickStatModal(); }
+      return;
+    }
+    if (tEl.classList.contains('add-stat')) {
+      if (applyStatPoint(tEl.dataset.stat)) renderAll();
       return;
     }
 
@@ -1662,7 +2100,6 @@ function bindEvents() {
       openQuickEquipModal();
       return;
     }
-
     if (tEl.classList.contains('drop-from-bag')) {
       const source = tEl.dataset.source, idx = Number(tEl.dataset.idx);
       const list = source === 'belt' ? state.player.rpg.belt : state.player.rpg.inventory;
@@ -1672,7 +2109,12 @@ function bindEvents() {
 
     if (tEl.dataset.facility) {
       state.activeFacility = tEl.dataset.facility;
-      if (state.player && state.view === 'dungeon') return;
+      if (state.player && state.view === 'dungeon') {
+        if (tEl.dataset.facility === 'characters') {
+          showToast(tx('請先回城再管理角色檔案', 'Return to town to manage character'), 'bad');
+        }
+        return;
+      }
       if (state.player) showTown();
       return;
     }
@@ -1691,13 +2133,9 @@ function bindEvents() {
       const p = state.player.rpg;
       p.prestige = (p.prestige || 0) + 1;
       p.level = 1; p.exp = 0; p.unspentStatPoints = 0;
+      p.baseStats = { ...JOBS[p.job].stats };
       await cloudSave(); renderAll();
       showToast(tx(`🎓 恭喜完成第 ${p.prestige} 次博士轉生！全能力永久 +10%！`, 'Prestige Up!'), 'loot');
-      return;
-    }
-    if (tEl.classList.contains('add-stat')) {
-      const k = tEl.dataset.stat, p = state.player.rpg;
-      if (p.unspentStatPoints > 0) { p.baseStats[k]++; p.unspentStatPoints--; saveLocal(); renderAll(); }
       return;
     }
     if (tEl.classList.contains('add-talent')) {
@@ -1744,7 +2182,8 @@ function bindEvents() {
       p.unspentStatPoints = (p.level - 1) * 2;
       p.talents = { A1: 0, A2: 0, A3: 0, B1: 0, B2: 0, B3: 0 };
       p.unspentTalentPoints = p.level >= 20 ? Math.floor((p.level - 15) / 5) : 0;
-      await cloudSave(); renderAll(); showToast(tx('配點與天賦已重置！', 'Stats & Talents reset!'), 'loot'); return;
+      const st = stats(); p.hp = Math.min(p.hp, st.maxHp); p.mp = Math.min(p.mp, st.maxMp);
+      await cloudSave(); renderAll(); showToast(tx('配點（含 HP/MP）與天賦已全數退還重置！', 'Stats & Talents reset!'), 'loot'); return;
     }
     if (tEl.classList.contains('buy-legendary')) {
       if (!state.teacher && state.player.points < 150) { showToast(tx('自習積分不足 150 P！', 'Need 150 P!'), 'bad'); return; }
