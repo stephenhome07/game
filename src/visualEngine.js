@@ -1,4 +1,4 @@
-// src/visualEngine.js — 9x9 大特寫鏡頭 + 角色腳下 HP/MP 雙能量條 + 智能去背與 60FPS 動畫引擎
+// src/visualEngine.js — 9x9 大特寫鏡頭 + 角色腳下 HP/MP 雙能量條 + 智能去背與 60FPS 動畫引擎11
 
 const cellCache = new Map();
 const trackers = new Map();
