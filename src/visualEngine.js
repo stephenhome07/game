@@ -1,7 +1,7 @@
-// src/visualEngine.js — 60FPS 像素迷宮渲染引擎（修正頭像置中 + 11x11視角 + 像素地磚 + 25款像素怪 + 華麗開箱光柱）
+// src/visualEngine.js — 強化雙層發光寶物光柱 (Loot Beam) + 遊玩畫面右上角收合式浮動 Mini Map + 11x11 像素視角
 import { VIEWPORT_CONFIG, RARITY_TIERS, CHEST_TIERS } from './gameData.js';
 import {
-  HERO_COL, HERO_SKINS, getHeroSkinRenderable, getHeroSkinDataUrl,
+  HERO_SKINS, getHeroSkinRenderable, getHeroSkinDataUrl,
   getMobPixelSprite, getZoneTileCanvas, getChestPixelSprite, getLootPixelSprite,
   getCleanSprite, cleanImageRegion
 } from './pixelSprites.js';
@@ -15,21 +15,54 @@ const lightPillars = [];
 const projectiles = [];
 let loopStarted = false;
 let styleInjected = false;
+let miniMapOpen = false;
 let engineRefs = null;
 
 const FLYING_KEYWORDS = ['蝙蝠', '阿米巴', '棱鏡', '蝠', '電靈', '水母', '火精', '冰靈', '暗影', '夸克', '魔人', '熾天使', '惡魔', '死神', '金龍', '魔神'];
 
-// ==================== 注入五階裝備顏色與頭像置中修正樣式 ====================
+export function toggleMiniMapOverlay(forceState = null) {
+  miniMapOpen = forceState != null ? Boolean(forceState) : !miniMapOpen;
+  const pop = document.getElementById('floatingMiniMapPopover');
+  const btn = document.getElementById('floatingMiniMapBtn');
+  if (pop) pop.classList.toggle('hidden', !miniMapOpen);
+  if (btn) btn.classList.toggle('active', miniMapOpen);
+  if (engineRefs) updateHudDom(engineRefs.state, engineRefs.zoneFor, engineRefs.BOSSES, engineRefs.tx);
+}
+
+// ==================== 注入強化樣式與右上角浮動 Mini Map ====================
 function injectEnhancementStyles() {
   if (styleInjected) return;
   styleInjected = true;
   const st = document.createElement('style');
   st.textContent = `
     .dungeon-layout { grid-template-columns: minmax(0, 1fr) 310px !important; align-items: start; }
-    .dungeon-stage { padding: 8px !important; }
-    .dungeon-stage canvas { width: min(100%, 760px) !important; height: auto !important; border-radius: 6px; cursor: crosshair; image-rendering: pixelated; }
+    .dungeon-stage { padding: 8px !important; position: relative !important; }
+    .dungeon-stage canvas#dungeonCanvas { width: min(100%, 760px) !important; height: auto !important; border-radius: 6px; cursor: crosshair; image-rendering: pixelated; }
 
-    /* 修正頂部狀態列頭像移位與擠壓問題 */
+    /* 收起右側舊固定小地圖，改為遊玩畫面右上角點擊展開浮動 Mini Map */
+    .minimap-panel { display: none !important; }
+    .floating-minimap-btn {
+      position: absolute; top: 16px; right: 16px; z-index: 25;
+      background: rgba(6, 16, 28, 0.88); border: 2px solid #50e0e1; color: #eff8ff;
+      padding: 6px 11px; border-radius: 6px; font-weight: 700; font-size: 12px;
+      cursor: pointer; backdrop-filter: blur(4px); box-shadow: 0 4px 12px rgba(0,0,0,0.6);
+      transition: .15s;
+    }
+    .floating-minimap-btn:hover, .floating-minimap-btn.active {
+      background: #133954; border-color: #fbbf24; color: #fde047;
+    }
+    .floating-minimap-popover {
+      position: absolute; top: 52px; right: 16px; z-index: 26;
+      width: 210px; padding: 10px; border-radius: 8px;
+      background: rgba(5, 13, 24, 0.94); border: 2px solid #50e0e1;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.82); backdrop-filter: blur(6px);
+    }
+    .floating-minimap-popover canvas {
+      width: 186px !important; height: 186px !important; display: block;
+      margin: 6px auto 4px; border: 1px solid #2a506d; background: #030912; image-rendering: pixelated;
+    }
+
+    /* 修正頂部頭像與城鎮英雄框對齊 */
     .player-id { display: flex !important; align-items: center !important; gap: 10px !important; }
     #playerAvatar {
       width: 44px !important; height: 44px !important; min-width: 44px !important;
@@ -46,7 +79,6 @@ function injectEnhancementStyles() {
       image-rendering: pixelated; display: block !important; margin: 0 !important;
     }
 
-    /* 修正城鎮左側英雄預覽框原本 styles.css width:150% 導致的放大移位問題 */
     .hero-cover { display: flex !important; align-items: center !important; justify-content: center !important; }
     .hero-cover img#townHeroImage.skin-preview {
       width: auto !important; height: 156px !important; max-width: 90% !important;
@@ -65,7 +97,6 @@ function injectEnhancementStyles() {
     .belt-slot.empty { border: 2px dashed rgba(42, 80, 109, 0.55); background: rgba(5, 12, 22, 0.55); cursor: default; }
     .belt-slot.empty::after { content: ''; width: 8px; height: 8px; border-radius: 50%; background: rgba(141, 170, 193, 0.14); }
 
-    /* 五階裝備稀有度專屬邊框與發光色 */
     .belt-slot.rarity-white  { border-color: #94a3b8; }
     .belt-slot.rarity-green  { border-color: #4ade80; box-shadow: inset 0 0 8px rgba(74, 222, 128, 0.28); }
     .belt-slot.rarity-blue   { border-color: #38bdf8; box-shadow: inset 0 0 10px rgba(56, 189, 248, 0.35); }
@@ -76,17 +107,56 @@ function injectEnhancementStyles() {
     .rarity-card-green  { border-left: 4px solid #4ade80 !important; }
     .rarity-card-blue   { border-left: 4px solid #38bdf8 !important; }
     .rarity-card-purple { border-left: 4px solid #c084fc !important; }
-    .rarity-card-gold   { border-left: 4px solid #fbbf24 !important; background: linear-gradient(90deg, rgba(251,191,36,0.10), transparent) !important; }
+    .rarity-card-gold   { border-left: 4px solid #fbbf24 !important; background: linear-gradient(90deg, rgba(251,191,36,0.12), transparent) !important; }
 
     .belt-slot .slot-tag { position: absolute; bottom: 2px; right: 4px; font: 9px 'Press Start 2P', monospace; color: #ffc857; text-shadow: 1px 1px 0 #000; }
     .belt-slot .slot-prefix-star { position: absolute; top: 2px; left: 4px; font-size: 11px; color: #fde047; text-shadow: 0 0 4px #f59e0b; }
     .belt-slot .slot-lbl { font-size: 10px; font-weight: 700; max-width: 96%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }
+
+    /* 全服廣播系統訊息專屬樣式 */
+    .side-chat-line.sys-broadcast {
+      background: linear-gradient(90deg, rgba(251, 191, 36, 0.16), rgba(56, 189, 248, 0.06));
+      border-left: 3px solid #fbbf24; padding: 4px 6px; border-radius: 3px; color: #fef08a;
+    }
     @media (max-width: 920px) { .dungeon-layout { grid-template-columns: 1fr !important; } }
   `;
   document.head.appendChild(st);
 }
 
-// 只清理登入頁橫幅與校徽，避免覆蓋已換成單人造型的 #townHeroImage
+function ensureFloatingMiniMapDom() {
+  const stage = document.querySelector('.dungeon-stage');
+  if (!stage || document.getElementById('floatingMiniMapBtn')) return;
+
+  const btn = document.createElement('button');
+  btn.id = 'floatingMiniMapBtn';
+  btn.type = 'button';
+  btn.className = 'floating-minimap-btn';
+  btn.innerHTML = '🗺️ MINI MAP <small id="floatMapPct">0%</small>';
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleMiniMapOverlay();
+  });
+
+  const pop = document.createElement('div');
+  pop.id = 'floatingMiniMapPopover';
+  pop.className = 'floating-minimap-popover hidden';
+  pop.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px">
+      <b style="color:#50e0e1">🗺️ 探索地圖 [M]</b>
+      <button type="button" id="closeFloatMapBtn" style="background:none;border:none;color:#94a3b8;cursor:pointer;font-size:14px">✕</button>
+    </div>
+    <canvas id="floatingMinimapCanvas" width="186" height="186"></canvas>
+    <div style="display:flex;justify-content:space-between;font-size:10px;color:#cbd5e1;margin-top:4px">
+      <span>🔵你</span><span>🟡寶箱</span><span>🟣掉落</span><span>⚪樓梯</span>
+    </div>
+  `;
+  pop.addEventListener('click', (e) => e.stopPropagation());
+  pop.querySelector('#closeFloatMapBtn')?.addEventListener('click', () => toggleMiniMapOverlay(false));
+
+  stage.appendChild(btn);
+  stage.appendChild(pop);
+}
+
 function cleanStaticUiImages() {
   document.querySelectorAll('.login-art img, .brand-emblem').forEach((img) => {
     if (img.dataset.cleaned === '1') return;
@@ -101,7 +171,6 @@ function cleanStaticUiImages() {
   });
 }
 
-// ==================== 實體移動插值與特效觸發器 ====================
 function syncEntity(id, x, y, hp, now, onDamaged) {
   let tr = trackers.get(id);
   if (!tr || Math.abs(tr.tx - x) + Math.abs(tr.ty - y) > 6) {
@@ -161,9 +230,9 @@ export function spawnChestOpenFx(x, y, tier = 'wood') {
   const colMain = cfg.particleCol || '#fde047';
   const colSub  = tier === 'gold' ? '#ffffff' : tier === 'silver' ? '#e0f2fe' : '#fb923c';
 
-  lightPillars.push({ x, y, color: colMain, start: now, dur: tier === 'gold' ? 920 : 680, wide: tier === 'gold' ? 1.35 : 1.0 });
+  lightPillars.push({ x, y, color: colMain, start: now, dur: tier === 'gold' ? 980 : 720, wide: tier === 'gold' ? 1.4 : 1.05 });
 
-  const count = tier === 'gold' ? 40 : 28;
+  const count = tier === 'gold' ? 42 : 30;
   for (let i = 0; i < count; i++) {
     const ang = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.25;
     const spd = 0.6 + Math.random() * 1.9;
@@ -217,23 +286,66 @@ export function spawnPickupFx(x, y, color = '#fde047') {
   }
 }
 
+function drawMinimapToCanvas(cv, d) {
+  if (!cv || !d) return;
+  const ctx = cv.getContext('2d');
+  const s = cv.width / d.size;
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  for (let y = 0; y < d.size; y++) {
+    for (let x = 0; x < d.size; x++) {
+      const seen = d.discovered.has(`${x},${y}`);
+      ctx.fillStyle = seen ? (d.grid[y][x] ? '#275978' : '#030811') : '#06111c';
+      ctx.fillRect(x * s, y * s, Math.ceil(s), Math.ceil(s));
+    }
+  }
+  (d.chests || []).forEach((ch) => {
+    if (!ch.opened && d.discovered.has(`${ch.x},${ch.y}`)) {
+      ctx.fillStyle = '#fbbf24';
+      ctx.fillRect(ch.x * s, ch.y * s, Math.max(4, s), Math.max(4, s));
+    }
+  });
+  (d.groundDrops || []).forEach((gd) => {
+    if (d.discovered.has(`${gd.x},${gd.y}`)) {
+      ctx.fillStyle = gd.kind === 'equip' ? '#c084fc' : '#fde047';
+      ctx.fillRect(gd.x * s, gd.y * s, Math.max(3.5, s * 0.9), Math.max(3.5, s * 0.9));
+    }
+  });
+  if (d.tiles.stairs.active && d.discovered.has(`${d.tiles.stairs.x},${d.tiles.stairs.y}`)) {
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(d.tiles.stairs.x * s, d.tiles.stairs.y * s, Math.max(4.5, s), Math.max(4.5, s));
+  }
+  d.enemies.forEach((e) => {
+    if (d.discovered.has(`${e.x},${e.y}`)) {
+      ctx.fillStyle = '#ff6f91';
+      ctx.fillRect(e.x * s, e.y * s, Math.max(3.5, s), Math.max(3.5, s));
+    }
+  });
+  ctx.fillStyle = '#50e0e1';
+  ctx.fillRect(d.player.x * s, d.player.y * s, Math.max(4.5, s), Math.max(4.5, s));
+}
+
 function updateHudDom(state, zoneFor, BOSSES, tx) {
   const d = state.dungeon;
   if (!d) return;
+  ensureFloatingMiniMapDom();
+
   const z = zoneFor(d.floor);
+  const pct = Math.min(100, Math.floor((d.discovered.size / (d.size * d.size)) * 100)) + '%';
   const elFloor = document.getElementById('floorLabel');
   const elZone  = document.getElementById('zoneLabel');
   const elProg  = document.getElementById('floorProgress');
+  const flPct   = document.getElementById('floatMapPct');
   const mapBtn  = document.getElementById('mapButton');
   if (elFloor) elFloor.textContent = d.floor;
   if (elZone)  elZone.textContent = tx(z.zh, z.en);
-  if (elProg)  elProg.textContent = Math.min(100, Math.floor(d.discovered.size / (d.size * d.size) * 100)) + '%';
+  if (elProg)  elProg.textContent = pct;
+  if (flPct)   flPct.textContent = pct;
   if (mapBtn) {
     const nV = VIEWPORT_CONFIG.normalView;
     const wV = VIEWPORT_CONFIG.wideView;
     mapBtn.textContent = d.zoomOut
-      ? tx(`🔍 ${nV}×${nV}`, `Zoom ${nV}×${nV}`)
-      : tx(`🗺️ ${wV}×${wV}`, `Map ${wV}×${wV}`);
+      ? tx(`🔍 視角 ${nV}×${nV}`, `Zoom ${nV}×${nV}`)
+      : tx(`🔍 視角 ${wV}×${wV}`, `Zoom ${wV}×${wV}`);
   }
 
   const b = document.getElementById('bossBanner');
@@ -252,41 +364,8 @@ function updateHudDom(state, zoneFor, BOSSES, tx) {
   if (re) re.textContent = d.runExp;
   if (rk) rk.textContent = d.runKills;
 
-  const cv = document.getElementById('minimap');
-  if (cv) {
-    const ctx = cv.getContext('2d'), s = cv.width / d.size;
-    ctx.clearRect(0, 0, cv.width, cv.height);
-    for (let y = 0; y < d.size; y++) {
-      for (let x = 0; x < d.size; x++) {
-        const seen = d.discovered.has(`${x},${y}`);
-        ctx.fillStyle = seen ? (d.grid[y][x] ? '#24516b' : '#02070d') : '#06111c';
-        ctx.fillRect(x * s, y * s, Math.ceil(s), Math.ceil(s));
-      }
-    }
-    (d.chests || []).forEach((ch) => {
-      if (!ch.opened && d.discovered.has(`${ch.x},${ch.y}`)) {
-        ctx.fillStyle = '#fbbf24';
-        ctx.fillRect(ch.x * s, ch.y * s, Math.max(3.5, s), Math.max(3.5, s));
-      }
-    });
-    (d.groundDrops || []).forEach((gd) => {
-      if (d.discovered.has(`${gd.x},${gd.y}`)) {
-        ctx.fillStyle = gd.kind === 'equip' ? '#c084fc' : '#fde047';
-        ctx.fillRect(gd.x * s, gd.y * s, Math.max(3, s * 0.85), Math.max(3, s * 0.85));
-      }
-    });
-    if (d.tiles.stairs.active && d.discovered.has(`${d.tiles.stairs.x},${d.tiles.stairs.y}`)) {
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(d.tiles.stairs.x * s, d.tiles.stairs.y * s, Math.max(4, s), Math.max(4, s));
-    }
-    d.enemies.forEach((e) => {
-      if (d.discovered.has(`${e.x},${e.y}`)) {
-        ctx.fillStyle = '#ff6f91';
-        ctx.fillRect(e.x * s, e.y * s, Math.max(3, s), Math.max(3, s));
-      }
-    });
-    ctx.fillStyle = '#50e0e1';
-    ctx.fillRect(d.player.x * s, d.player.y * s, Math.max(4, s), Math.max(4, s));
+  if (miniMapOpen) {
+    drawMinimapToCanvas(document.getElementById('floatingMinimapCanvas'), d);
   }
 }
 
@@ -312,7 +391,7 @@ function drawFrame(now) {
 
   const camX = pTr.rx - half, camY = pTr.ry - half;
   const z = zoneFor(d.floor);
-  const pulse = 0.5 + 0.5 * Math.sin(now * 0.004);
+  const pulse = 0.5 + 0.5 * Math.sin(now * 0.005);
   const atkRange = job === 'RANGER' ? 3 : (job === 'MAGE' ? (state.mageAtkMode === 'melee' ? 1 : 2) : 1);
 
   const startX = Math.floor(camX) - 1, startY = Math.floor(camY) - 1;
@@ -404,10 +483,10 @@ function drawFrame(now) {
         const bounce = !ch.opened ? Math.abs(Math.sin(now * 0.004 + ch.x)) * 2.5 : 0;
 
         if (!ch.opened) {
-          const glowCol = ch.tier === 'gold' ? 'rgba(251,191,36,0.38)' : ch.tier === 'silver' ? 'rgba(56,189,248,0.30)' : 'rgba(217,119,6,0.22)';
+          const glowCol = ch.tier === 'gold' ? 'rgba(251,191,36,0.45)' : ch.tier === 'silver' ? 'rgba(56,189,248,0.36)' : 'rgba(217,119,6,0.28)';
           ctx.fillStyle = glowCol;
           ctx.beginPath();
-          ctx.ellipse(cx, cy - 4, tile * 0.34, tile * 0.15, 0, 0, Math.PI * 2);
+          ctx.ellipse(cx, cy - 4, tile * 0.36, tile * 0.16, 0, 0, Math.PI * 2);
           ctx.fill();
         }
         ctx.imageSmoothingEnabled = false;
@@ -416,7 +495,8 @@ function drawFrame(now) {
     });
   });
 
-  (d.groundDrops || []).forEach((gd) => {
+  // 🌟 超搶眼雙層加法發光寶物光柱（Loot Beam）＋ 升騰星點 ＋ 頂端 ✦ 閃耀星芒！
+  (d.groundDrops || []).forEach((gd, gIdx) => {
     if (!inSight(gd.x, gd.y) && !d.discovered.has(`${gd.x},${gd.y}`)) return;
     actors.push({
       y: gd.y - 0.02,
@@ -435,30 +515,75 @@ function drawFrame(now) {
         const px = (gx - camX + 0.5) * tile;
         const py = (gy - camY + 0.82) * tile;
 
-        const rKey = gd.kind === 'equip' ? (gd.rarity || 'white') : (gd.kind === 'gold' ? 'gold' : 'blue');
+        const isEquip = gd.kind === 'equip';
+        const rKey = isEquip ? (gd.rarity || 'white') : (gd.kind === 'gold' ? 'gold' : 'blue');
         const rMeta = RARITY_TIERS[rKey] || RARITY_TIERS.white;
 
-        ctx.fillStyle = gd.kind === 'equip' ? rMeta.glow : 'rgba(251, 191, 36, 0.25)';
+        // 地面發光魔法陣底圈
+        ctx.save();
+        ctx.fillStyle = isEquip ? rMeta.glow : (gd.kind === 'gold' ? 'rgba(251, 191, 36, 0.35)' : 'rgba(96, 165, 250, 0.35)');
         ctx.beginPath();
-        ctx.ellipse(px, py - 2, tile * 0.26, tile * 0.11, 0, 0, Math.PI * 2);
+        ctx.ellipse(px, py - 2, tile * (isEquip ? 0.33 : 0.24), tile * (isEquip ? 0.14 : 0.10), 0, 0, Math.PI * 2);
         ctx.fill();
 
-        if (gd.kind === 'equip' && (rMeta.beamHeight > 0 || gd.item?.hasSpecialPrefix)) {
-          const beamH = (rMeta.beamHeight || 26) * (tile / 64) * (0.88 + pulse * 0.24);
-          const beamW = gd.item?.hasSpecialPrefix ? 10 : 6;
-          const grad = ctx.createLinearGradient(px, py - 4, px, py - 4 - beamH);
-          grad.addColorStop(0, rMeta.color);
-          grad.addColorStop(1, 'rgba(255,255,255,0)');
-          ctx.save();
-          ctx.globalAlpha = 0.68;
-          ctx.fillStyle = grad;
-          ctx.fillRect(px - beamW / 2, py - 4 - beamH, beamW, beamH);
-          ctx.restore();
+        if (isEquip) {
+          ctx.strokeStyle = rMeta.color;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.ellipse(px, py - 2, tile * (0.26 + pulse * 0.08), tile * (0.11 + pulse * 0.03), 0, 0, Math.PI * 2);
+          ctx.stroke();
+
+          // 加法發光雙層垂直光柱（所有等級裝備皆清晰可見，高階裝備直衝天際！）
+          ctx.globalCompositeOperation = 'lighter';
+          const hasPfx = Boolean(gd.item?.hasSpecialPrefix);
+          const beamH = tile * ((rMeta.beamTiles || 1.1) + (hasPfx ? 0.45 : 0)) * (0.92 + pulse * 0.16);
+          const outerW = Math.max(14, (rMeta.beamWidth || 16) * (tile / 64));
+          const coreW  = Math.max(5, outerW * 0.36);
+
+          // 第 1 層：外圍寬彩光暈柱
+          const outerGrad = ctx.createLinearGradient(px, py - 2, px, py - 2 - beamH);
+          outerGrad.addColorStop(0, rMeta.color);
+          outerGrad.addColorStop(0.55, rMeta.glow);
+          outerGrad.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.globalAlpha = 0.78;
+          ctx.fillStyle = outerGrad;
+          ctx.fillRect(px - outerW / 2, py - 2 - beamH, outerW, beamH);
+
+          // 第 2 層：中央高亮白芯雷射柱
+          const coreGrad = ctx.createLinearGradient(px, py - 2, px, py - 2 - beamH * 0.9);
+          coreGrad.addColorStop(0, '#ffffff');
+          coreGrad.addColorStop(0.4, rMeta.color);
+          coreGrad.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.globalAlpha = 0.92;
+          ctx.fillStyle = coreGrad;
+          ctx.fillRect(px - coreW / 2, py - 2 - beamH * 0.9, coreW, beamH * 0.9);
+
+          // 第 3 層：光柱內往上飄升的發光微粒
+          const moteCount = rMeta.rank >= 3 || hasPfx ? 4 : 2;
+          for (let m = 0; m < moteCount; m++) {
+            const prog = ((now * 0.0012 + m * 0.27 + gIdx * 0.19) % 1);
+            const mx = px + Math.sin(now * 0.006 + m * 2) * (outerW * 0.28);
+            const my = py - 6 - prog * (beamH * 0.85);
+            ctx.globalAlpha = 1 - prog;
+            ctx.fillStyle = m % 2 === 0 ? '#ffffff' : rMeta.color;
+            ctx.fillRect(mx - 2, my - 2, 4, 4);
+          }
+
+          // 若為稀有以上或 5% 特別字頭：光柱頂端繪製閃耀十字星芒 ✦
+          if (rMeta.rank >= 3 || hasPfx) {
+            const starY = py - 4 - beamH * 0.86;
+            const arm = (hasPfx ? 10 : 7) * (0.85 + pulse * 0.35);
+            ctx.globalAlpha = 0.95;
+            ctx.fillStyle = hasPfx ? '#fde047' : '#ffffff';
+            ctx.fillRect(px - arm, starY - 1.5, arm * 2, 3);
+            ctx.fillRect(px - 1.5, starY - arm, 3, arm * 2);
+          }
         }
+        ctx.restore();
 
         const spKind = gd.kind === 'potion' ? (gd.potionType || 'hp') : gd.kind;
         const sp = getLootPixelSprite(spKind, gd.rarity || 'white', gd.slot || 'weapon');
-        const sz = tile * 0.54;
+        const sz = tile * 0.56;
         ctx.imageSmoothingEnabled = false;
         ctx.drawImage(sp.canvas, sp.bx, sp.by, sp.bw, sp.bh, px - sz / 2, py - sz - arcH, sz, sz);
       }
@@ -647,7 +772,8 @@ function drawFrame(now) {
     const ph = tile * 2.8 * (0.4 + t * 0.6);
 
     ctx.save();
-    ctx.globalAlpha = alpha * 0.82;
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = alpha * 0.88;
     const grad = ctx.createLinearGradient(cx, cy, cx, cy - ph);
     grad.addColorStop(0, '#ffffff');
     grad.addColorStop(0.35, lp.color);
@@ -743,6 +869,7 @@ function drawFrame(now) {
 export function attachVisualEngine(state, zoneFor, BOSSES, tx, statsFn) {
   engineRefs = { state, zoneFor, BOSSES, tx, statsFn };
   injectEnhancementStyles();
+  ensureFloatingMiniMapDom();
   const cv = document.getElementById('dungeonCanvas');
   if (cv && cv.width < 792) { cv.width = 792; cv.height = 792; }
   cleanStaticUiImages();
