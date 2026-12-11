@@ -1,4 +1,4 @@
-// src/visualEngine.js — 60FPS 像素迷宮渲染引擎（11x11視角 + 像素地磚 + 25款像素怪 + 怪頭頂Lv/名 + 華麗開箱與地面光柱）
+// src/visualEngine.js — 60FPS 像素迷宮渲染引擎（修正頭像置中 + 11x11視角 + 像素地磚 + 25款像素怪 + 華麗開箱光柱）
 import { VIEWPORT_CONFIG, RARITY_TIERS, CHEST_TIERS } from './gameData.js';
 import {
   HERO_COL, HERO_SKINS, getHeroSkinRenderable, getHeroSkinDataUrl,
@@ -19,7 +19,7 @@ let engineRefs = null;
 
 const FLYING_KEYWORDS = ['蝙蝠', '阿米巴', '棱鏡', '蝠', '電靈', '水母', '火精', '冰靈', '暗影', '夸克', '魔人', '熾天使', '惡魔', '死神', '金龍', '魔神'];
 
-// ==================== 注入五階裝備顏色與像素 UI 強化樣式 ====================
+// ==================== 注入五階裝備顏色與頭像置中修正樣式 ====================
 function injectEnhancementStyles() {
   if (styleInjected) return;
   styleInjected = true;
@@ -28,9 +28,32 @@ function injectEnhancementStyles() {
     .dungeon-layout { grid-template-columns: minmax(0, 1fr) 310px !important; align-items: start; }
     .dungeon-stage { padding: 8px !important; }
     .dungeon-stage canvas { width: min(100%, 760px) !important; height: auto !important; border-radius: 6px; cursor: crosshair; image-rendering: pixelated; }
-    #playerAvatar { cursor: pointer; overflow: hidden; position: relative; border: 2px solid #50e0e1; transition: .15s; background: #071522; }
-    #playerAvatar:hover { transform: scale(1.06); box-shadow: 0 0 10px rgba(80,224,225,.5); }
-    #playerAvatar img { width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; display: block; }
+
+    /* 修正頂部狀態列頭像移位與擠壓問題 */
+    .player-id { display: flex !important; align-items: center !important; gap: 10px !important; }
+    #playerAvatar {
+      width: 44px !important; height: 44px !important; min-width: 44px !important;
+      flex: 0 0 44px !important; display: flex !important;
+      align-items: center !important; justify-content: center !important;
+      padding: 2px !important; margin: 0 !important; box-sizing: border-box !important;
+      cursor: pointer; overflow: hidden; position: relative;
+      border: 2px solid #50e0e1; border-radius: 4px; transition: .15s; background: #071522;
+    }
+    #playerAvatar:hover { transform: scale(1.06); box-shadow: 0 0 10px rgba(80,224,225,0.5); }
+    #playerAvatar img {
+      width: 100% !important; height: 100% !important; max-width: 100% !important;
+      object-fit: contain !important; object-position: center center !important;
+      image-rendering: pixelated; display: block !important; margin: 0 !important;
+    }
+
+    /* 修正城鎮左側英雄預覽框原本 styles.css width:150% 導致的放大移位問題 */
+    .hero-cover { display: flex !important; align-items: center !important; justify-content: center !important; }
+    .hero-cover img#townHeroImage.skin-preview {
+      width: auto !important; height: 156px !important; max-width: 90% !important;
+      object-fit: contain !important; object-position: center center !important;
+      margin: 0 auto !important; display: block !important; image-rendering: pixelated !important;
+    }
+
     .mini-avatar { width: 24px; height: 24px; border-radius: 4px; object-fit: contain; image-rendering: pixelated; vertical-align: middle; margin-right: 5px; border: 1px solid #39688c; background: #071522; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; }
     .belt-slots { display: grid !important; grid-template-columns: repeat(4, 1fr) !important; gap: 8px !important; margin-top: 8px; }
     .belt-slot {
@@ -63,8 +86,9 @@ function injectEnhancementStyles() {
   document.head.appendChild(st);
 }
 
+// 只清理登入頁橫幅與校徽，避免覆蓋已換成單人造型的 #townHeroImage
 function cleanStaticUiImages() {
-  document.querySelectorAll('.login-art img, #townHeroImage, .brand-emblem').forEach((img) => {
+  document.querySelectorAll('.login-art img, .brand-emblem').forEach((img) => {
     if (img.dataset.cleaned === '1') return;
     const apply = () => {
       if (!img.naturalWidth || img.dataset.cleaned === '1') return;
@@ -131,7 +155,6 @@ export function spawnProjectileFx(sx, sy, tx, ty, style = 'arrow') {
   projectiles.push({ sx, sy, tx, ty, style, start: performance.now(), dur: 170 });
 }
 
-// 🎁 華麗開寶箱特效：沖天聖光柱 ＋ 雙層震波環 ＋ 36 顆像素星芒粒子四散爆發！
 export function spawnChestOpenFx(x, y, tier = 'wood') {
   const now = performance.now();
   const cfg = CHEST_TIERS[tier] || CHEST_TIERS.wood;
@@ -157,7 +180,6 @@ export function spawnChestOpenFx(x, y, tier = 'wood') {
   }
 }
 
-// 💥 怪物死亡像素爆散特效
 export function spawnDeathBurstFx(x, y, color = '#50e0e1', isBoss = false) {
   const now = performance.now();
   const count = isBoss ? 38 : 16;
@@ -178,7 +200,6 @@ export function spawnDeathBurstFx(x, y, color = '#50e0e1', isBoss = false) {
   }
 }
 
-// ✨ 踏上拾取閃耀粒子
 export function spawnPickupFx(x, y, color = '#fde047') {
   const now = performance.now();
   for (let i = 0; i < 12; i++) {
@@ -196,7 +217,6 @@ export function spawnPickupFx(x, y, color = '#fde047') {
   }
 }
 
-// ==================== HUD 與小地圖（含寶箱與地面掉落物標示） ====================
 function updateHudDom(state, zoneFor, BOSSES, tx) {
   const d = state.dungeon;
   if (!d) return;
@@ -212,8 +232,8 @@ function updateHudDom(state, zoneFor, BOSSES, tx) {
     const nV = VIEWPORT_CONFIG.normalView;
     const wV = VIEWPORT_CONFIG.wideView;
     mapBtn.textContent = d.zoomOut
-      ? tx(`🔍 標準視角 (${nV}×${nV})`, `Zoom In (${nV}×${nV})`)
-      : tx(`🗺️ 廣角視角 (${wV}×${wV})`, `Zoom Out (${wV}×${wV})`);
+      ? tx(`🔍 ${nV}×${nV}`, `Zoom ${nV}×${nV}`)
+      : tx(`🗺️ ${wV}×${wV}`, `Map ${wV}×${wV}`);
   }
 
   const b = document.getElementById('bossBanner');
@@ -243,7 +263,6 @@ function updateHudDom(state, zoneFor, BOSSES, tx) {
         ctx.fillRect(x * s, y * s, Math.ceil(s), Math.ceil(s));
       }
     }
-    // 小地圖標示未開寶箱(金點)、地面掉落物(綠點)、樓梯(白點)
     (d.chests || []).forEach((ch) => {
       if (!ch.opened && d.discovered.has(`${ch.x},${ch.y}`)) {
         ctx.fillStyle = '#fbbf24';
@@ -271,14 +290,13 @@ function updateHudDom(state, zoneFor, BOSSES, tx) {
   }
 }
 
-// ==================== 核心 60FPS 像素迷宮繪製迴圈 ====================
 function drawFrame(now) {
   const { state, zoneFor, statsFn, tx } = engineRefs;
   const d = state.dungeon;
   if (!d) return;
   const c = document.getElementById('dungeonCanvas');
   if (!c) return;
-  if (c.width < 792) { c.width = 792; c.height = 792; } // 792 可被 11 整除 (每格 72px 銳利像素！)
+  if (c.width < 792) { c.width = 792; c.height = 792; }
   const ctx = c.getContext('2d');
   ctx.imageSmoothingEnabled = false;
 
@@ -297,7 +315,6 @@ function drawFrame(now) {
   const pulse = 0.5 + 0.5 * Math.sin(now * 0.004);
   const atkRange = job === 'RANGER' ? 3 : (job === 'MAGE' ? (state.mageAtkMode === 'melee' ? 1 : 2) : 1);
 
-  // 1. 繪製程序化 32×32 像素地磚與立體磚牆
   const startX = Math.floor(camX) - 1, startY = Math.floor(camY) - 1;
   for (let gy = startY; gy <= startY + view + 2; gy++) {
     for (let gx = startX; gx <= startX + view + 2; gx++) {
@@ -317,7 +334,6 @@ function drawFrame(now) {
         const wVar = hash % 11 === 0 ? 1 : 0;
         const wallCv = getZoneTileCanvas(z.idx || 0, wVar, true);
         ctx.drawImage(wallCv, px, py, drawTileSize, drawTileSize);
-        // 若不在當前視野範圍內，蓋上一層薄戰爭迷霧暗影
         if (Math.abs(gx - d.player.x) > 7 || Math.abs(gy - d.player.y) > 7) {
           ctx.fillStyle = 'rgba(2, 6, 12, 0.42)';
           ctx.fillRect(px, py, drawTileSize, drawTileSize);
@@ -329,7 +345,6 @@ function drawFrame(now) {
       const floorCv = getZoneTileCanvas(z.idx || 0, fVar, false);
       ctx.drawImage(floorCv, px, py, drawTileSize, drawTileSize);
 
-      // 遠程職業射程格線提示
       const gridDist = Math.max(Math.abs(gx - d.player.x), Math.abs(gy - d.player.y));
       if (atkRange > 1 && gridDist >= 1 && gridDist <= atkRange) {
         ctx.strokeStyle = job === 'RANGER' ? 'rgba(80, 224, 225, 0.30)' : 'rgba(255, 123, 176, 0.32)';
@@ -347,7 +362,6 @@ function drawFrame(now) {
   const sightR = VIEWPORT_CONFIG.sightRadius || 7;
   const inSight = (x, y) => Math.abs(x - d.player.x) <= sightR && Math.abs(y - d.player.y) <= sightR;
 
-  // 2. 傳送陣與下層樓梯
   if (d.tiles.portal.active && inSight(d.tiles.portal.x, d.tiles.portal.y)) {
     const px = (d.tiles.portal.x - camX + 0.5) * tile;
     const py = (d.tiles.portal.y - camY + 0.5) * tile;
@@ -376,10 +390,8 @@ function drawFrame(now) {
     }
   }
 
-  // 3. 收集所有按 Y 軸深度排序繪製的物件（寶箱、地面掉落物、怪物、主角）
   const actors = [];
 
-  // 3a. 繪製像素寶箱（未開啟時帶金色呼吸星點提示）
   (d.chests || []).forEach((ch) => {
     if (!d.discovered.has(`${ch.x},${ch.y}`)) return;
     actors.push({
@@ -404,7 +416,6 @@ function drawFrame(now) {
     });
   });
 
-  // 3b. 繪製地面掉落物（含拋物線彈跳動畫 ＋ 稀有度垂直光柱 Loot Beam！）
   (d.groundDrops || []).forEach((gd) => {
     if (!inSight(gd.x, gd.y) && !d.discovered.has(`${gd.x},${gd.y}`)) return;
     actors.push({
@@ -416,7 +427,6 @@ function drawFrame(now) {
           const t = (now - gd.spawnAt) / gd.bounceDur;
           gx = gd.sx + (gd.x - gd.sx) * t;
           gy = gd.sy + (gd.y - gd.sy) * t;
-          // 兩段式彈跳拋物線
           arcH = Math.abs(Math.sin(t * Math.PI * 1.5)) * (1 - t * 0.35) * tile * 0.85;
         } else {
           arcH = (0.5 + 0.5 * Math.sin(now * 0.005 + gd.x * 2 + gd.y)) * 4;
@@ -428,13 +438,11 @@ function drawFrame(now) {
         const rKey = gd.kind === 'equip' ? (gd.rarity || 'white') : (gd.kind === 'gold' ? 'gold' : 'blue');
         const rMeta = RARITY_TIERS[rKey] || RARITY_TIERS.white;
 
-        // 地面陰影與呼吸光圈
         ctx.fillStyle = gd.kind === 'equip' ? rMeta.glow : 'rgba(251, 191, 36, 0.25)';
         ctx.beginPath();
         ctx.ellipse(px, py - 2, tile * 0.26, tile * 0.11, 0, 0, Math.PI * 2);
         ctx.fill();
 
-        // 綠／藍／紫／金裝備或特別字頭裝備：繪製沖天稀有度光柱 (Loot Beam)！
         if (gd.kind === 'equip' && (rMeta.beamHeight > 0 || gd.item?.hasSpecialPrefix)) {
           const beamH = (rMeta.beamHeight || 26) * (tile / 64) * (0.88 + pulse * 0.24);
           const beamW = gd.item?.hasSpecialPrefix ? 10 : 6;
@@ -457,7 +465,6 @@ function drawFrame(now) {
     });
   });
 
-  // 3c. 角色與怪物繪製器（含怪物頭頂 Lv.X 名稱與血條）
   const drawAnimatedActor = (tr, actorObj, scaleMult, isFlying, isBoss, hpRatio, isPlayer, inAtkRange) => {
     const basePx = (tr.rx - camX + 0.5) * tile;
     const basePy = (tr.ry - camY + (isPlayer ? 0.78 : 0.85)) * tile;
@@ -535,13 +542,11 @@ function drawFrame(now) {
         ctx.imageSmoothingEnabled = false;
         ctx.drawImage(sp.canvas, sp.bx, sp.by, sp.bw, sp.bh, -drawW / 2, -drawH, drawW, drawH);
       } else {
-        // 若外部首領圖未載入，自動使用放大版像素魔偶代替
         const sp = getMobPixelSprite('m_neutron_arm');
         ctx.imageSmoothingEnabled = false;
         ctx.drawImage(sp.canvas, sp.bx, sp.by, sp.bw, sp.bh, -targetSize / 2, -targetSize, targetSize, targetSize);
       }
     } else {
-      // 全新 25 款純像素理科小怪渲染！
       const sp = getMobPixelSprite(actorObj?.mobId || 'm_gear_slime');
       const aspect = sp.bw / sp.bh;
       let drawW = targetSize, drawH = targetSize;
@@ -552,7 +557,6 @@ function drawFrame(now) {
     }
     ctx.restore();
 
-    // 玩家腳下 HP / MP 雙能量條
     if (isPlayer) {
       const curHp = Math.max(0, p.hp ?? st.maxHp);
       const curMp = Math.max(0, p.mp ?? st.maxMp);
@@ -566,7 +570,6 @@ function drawFrame(now) {
       ctx.fillStyle = '#38bdf8';
       ctx.fillRect(bx, by + 5, bw * Math.min(1, curMp / Math.max(1, st.maxMp)), 3);
     } else if (hpRatio != null && actorObj) {
-      // 怪物上方血條 ＋ 清晰黑邊像素「Lv.X 怪物名稱」標籤！
       const bw = isBoss ? tile * 0.96 : tile * 0.68;
       const bh = isBoss ? 6 : 4.5;
       const bx = basePx - bw / 2;
@@ -577,7 +580,6 @@ function drawFrame(now) {
       ctx.fillStyle = isBoss ? '#ff4f79' : (actorObj.isElite ? '#fbbf24' : '#7cf29a');
       ctx.fillRect(bx, by, bw * Math.max(0, hpRatio), bh);
 
-      // 繪製怪物頭頂等級與名稱標籤
       const mLv = actorObj.level || d.floor;
       const mName = tx ? tx(actorObj.nameZh || actorObj.name, actorObj.nameEn || actorObj.name) : (actorObj.nameZh || actorObj.name || '');
       const prefix = isBoss ? '👑 ' : (actorObj.isElite ? '★ ' : '');
@@ -634,7 +636,6 @@ function drawFrame(now) {
   });
   actors.sort((a, b) => a.y - b.y).forEach((a) => a.draw());
 
-  // 4. 繪製開寶箱／擊殺首領的沖天聖光柱與震波環！
   for (let i = lightPillars.length - 1; i >= 0; i--) {
     const lp = lightPillars[i];
     const t = (now - lp.start) / lp.dur;
@@ -654,7 +655,6 @@ function drawFrame(now) {
     ctx.fillStyle = grad;
     ctx.fillRect(cx - pw / 2, cy - ph, pw, ph);
 
-    // 地面雙層擴散震波環
     ctx.strokeStyle = lp.color;
     ctx.lineWidth = 3 * (1 - t);
     ctx.beginPath();
@@ -663,7 +663,6 @@ function drawFrame(now) {
     ctx.restore();
   }
 
-  // 5. 繪製飛行投射物（弓箭／奧術魔彈）
   for (let i = projectiles.length - 1; i >= 0; i--) {
     const pr = projectiles[i];
     const t = (now - pr.start) / pr.dur;
@@ -689,7 +688,6 @@ function drawFrame(now) {
     ctx.restore();
   }
 
-  // 6. 繪製揮砍／命中特效與像素星芒粒子
   for (let i = fxList.length - 1; i >= 0; i--) {
     const fx = fxList[i];
     const t = (now - fx.start) / fx.dur;
