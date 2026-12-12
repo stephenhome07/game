@@ -1,15 +1,30 @@
-// src/dungeonHud.js — iPad / 摺機專用懸浮 HUD：頂部收合狀態膠囊(含隊友預留位)、底部半透明 Gamepad、右側窄工具列
-import { SKILLS, JOBS } from './gameData.js';
+// src/dungeonHud.js — 免改 app.js / index.html 自動掛載版：iPad / 摺機全畫面懸浮 HUD
+import { SKILLS } from './gameData.js';
 import { atbState } from './atbBattle.js';
 
 let hudRefs = null;
 let statusExpanded = false;
-let activeDrawer = null; // 'belt' | 'log' | null
+let activeDrawer = null;
 let mounted = false;
+let lastSnapshotKey = '';
 
 export function initDungeonHud(refs) {
   hudRefs = refs;
-  mountDungeonHudDom();
+  ensureHudStylesheet();
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', mountDungeonHudDom);
+  } else {
+    mountDungeonHudDom();
+  }
+}
+
+function ensureHudStylesheet() {
+  if (document.getElementById('hoyuHudOverlayCss')) return;
+  const link = document.createElement('link');
+  link.id = 'hoyuHudOverlayCss';
+  link.rel = 'stylesheet';
+  link.href = './src/hudOverlay.css';
+  document.head.appendChild(link);
 }
 
 function mountDungeonHudDom() {
@@ -19,7 +34,7 @@ function mountDungeonHudDom() {
   if (!stage || !layout) return;
   mounted = true;
 
-  // 1. 左上角：收合式 HP/MP/EXP/能量珠 狀態膠囊（與右上角 MiniMap 對稱，並預留 3 人隊友位）
+  // 1. 左上角：收合式 HP/MP/EXP/能量珠 狀態膠囊（預留 3 人隊友位）
   const topCapsule = document.createElement('div');
   topCapsule.id = 'hudTopStatusWrap';
   topCapsule.innerHTML = `
@@ -37,13 +52,12 @@ function mountDungeonHudDom() {
       <div class="hud-detail-row"><span>⭐ 經驗 EXP</span><b id="hudDetExp">0 / 70</b></div>
       <div class="hud-exp-track"><i id="hudDetExpFill"></i></div>
       <div class="hud-detail-row muted-row"><span id="hudDetAtbInfo">⚡ 行動週期 2.1s</span><span id="hudDetRunLoot">🪙 0 G</span></div>
-      <!-- 預留第二階段：最多 2 名隊友即時迷你血條 -->
       <div id="hudCoopPartySlots" class="hud-coop-party hidden"></div>
     </div>
   `;
   stage.appendChild(topCapsule);
 
-  // 2. 畫面下方：FF7 ATB 行動條 ＋ 左下十字鍵 ＋ 右下普攻/充能/4技能 Gamepad
+  // 2. 下方：FF7 ATB 條 ＋ 半透明雙姆指 Gamepad
   const gamepad = document.createElement('div');
   gamepad.id = 'hudGamepadOverlay';
   gamepad.innerHTML = `
@@ -52,7 +66,7 @@ function mountDungeonHudDom() {
     <div class="hud-atb-center">
       <div class="hud-atb-header">
         <span id="hudAtbLabel">⚡ ATB 蓄力中</span>
-        <span id="hudAtbOrbsLabel">⚛️ 能量珠 1/3</span>
+        <span id="hudAtbOrbsLabel">⚛️ ●○○</span>
       </div>
       <div class="hud-atb-track" id="hudAtbTrack">
         <div class="hud-atb-fill" id="hudAtbFill"></div>
@@ -60,7 +74,6 @@ function mountDungeonHudDom() {
     </div>
 
     <div class="hud-pad-row">
-      <!-- 左姆指：半透明十字 D-Pad -->
       <div class="hud-dpad" id="hudDpad">
         <button type="button" class="dpad-btn up" data-dir="up">▲</button>
         <button type="button" class="dpad-btn left" data-dir="left">◀</button>
@@ -69,7 +82,6 @@ function mountDungeonHudDom() {
         <button type="button" class="dpad-btn down" data-dir="down">▼</button>
       </div>
 
-      <!-- 右姆指：充能 ＋ 普攻 ＋ 4 技能鍵 -->
       <div class="hud-right-cluster">
         <div class="hud-core-actions">
           <button type="button" id="hudChargeBtn" class="hud-action-btn charge-btn">
@@ -88,23 +100,23 @@ function mountDungeonHudDom() {
   `;
   stage.appendChild(gamepad);
 
-  // 3. 右方小直行（64px 工具列：道具腰帶、配點、裝備、戰報、視角、撤退）＋ 浮動抽屜
+  // 3. 右方小直行（62px 工具列：道具、配點、裝備、戰報、視角、撤退）
   const rightDock = document.createElement('aside');
   rightDock.id = 'hudRightMiniDock';
   rightDock.innerHTML = `
-    <button type="button" class="dock-btn" data-dock="belt" id="dockBeltBtn">
+    <button type="button" class="dock-btn" data-dock="belt">
       <i>🎒</i><span>道具</span><em id="dockBeltBadge" class="dock-badge">0/8</em>
     </button>
-    <button type="button" class="dock-btn" data-dock="stat" id="dockStatBtn">
+    <button type="button" class="dock-btn" data-dock="stat">
       <i>📊</i><span>配點</span><em id="dockStatBadge" class="dock-badge gold hidden">!</em>
     </button>
     <button type="button" class="dock-btn" data-dock="equip">
       <i>🛡️</i><span>裝備</span>
     </button>
-    <button type="button" class="dock-btn" data-dock="log" id="dockLogBtn">
+    <button type="button" class="dock-btn" data-dock="log">
       <i>📜</i><span>戰報</span>
     </button>
-    <button type="button" class="dock-btn" data-dock="zoom" id="dockZoomBtn">
+    <button type="button" class="dock-btn" data-dock="zoom">
       <i>🔍</i><span>視角</span>
     </button>
     <button type="button" class="dock-btn danger" data-dock="retreat">
@@ -113,7 +125,7 @@ function mountDungeonHudDom() {
   `;
   layout.appendChild(rightDock);
 
-  // 浮動道具腰帶抽屜與戰報抽屜（直接承載原本的 #beltSlots 與 #battleLog，100% 保留原有功能！）
+  // 浮動腰帶與戰報抽屜（直接承載原本的 #beltSlots 與 #battleLog）
   const drawer = document.createElement('div');
   drawer.id = 'hudFloatingDrawer';
   drawer.className = 'hud-floating-drawer hidden';
@@ -167,7 +179,13 @@ function bindHudEvents() {
 
   document.getElementById('hudDrawerCloseBtn')?.addEventListener('click', () => toggleDrawer(null));
 
-  // D-Pad 使用 pointerdown 消除 iPad Safari 點擊延遲
+  // 點擊腰帶格子彈出確認窗時，自動收起抽屜保持畫面清爽
+  document.getElementById('hudBeltHost')?.addEventListener('click', (e) => {
+    if (e.target.closest('[data-belt-idx]')) {
+      toggleDrawer(null);
+    }
+  });
+
   document.getElementById('hudDpad')?.addEventListener('pointerdown', (e) => {
     const btn = e.target.closest('[data-dir]');
     if (!btn) return;
@@ -205,24 +223,17 @@ function bindHudEvents() {
     const action = btn.dataset.dock;
     if (action === 'belt') toggleDrawer('belt');
     else if (action === 'log') toggleDrawer('log');
-    else if (action === 'stat') hudRefs.openQuickStatModal?.();
-    else if (action === 'equip') hudRefs.openQuickEquipModal?.();
+    else if (action === 'stat') document.getElementById('quickStat')?.click();
+    else if (action === 'equip') document.getElementById('quickEquip')?.click();
     else if (action === 'zoom') {
-      if (hudRefs.state.dungeon) {
+      if (hudRefs.state?.dungeon) {
         hudRefs.state.dungeon.zoomOut = !hudRefs.state.dungeon.zoomOut;
         hudRefs.renderDungeon?.();
       }
     } else if (action === 'retreat') {
-      hudRefs.onEmergencyRetreat?.();
+      (document.getElementById('retreatButton') || document.getElementById('townButton'))?.click();
     }
   });
-}
-
-export function syncDungeonModeBodyClass() {
-  const dv = document.getElementById('dungeonView');
-  const inDungeon = Boolean(dv && !dv.classList.contains('hidden'));
-  document.body.classList.toggle('in-dungeon-mode', inDungeon);
-  if (!inDungeon) toggleDrawer(null);
 }
 
 export function flashAtbNotReady() {
@@ -233,18 +244,19 @@ export function flashAtbNotReady() {
   track.classList.add('shake');
 }
 
-// 更新技能按鈕、頂部膠囊數值與右側紅點（在屬性/血量變化時呼叫）
 export function refreshDungeonHudStatic() {
-  if (!hudRefs?.state?.player) return;
-  syncDungeonModeBodyClass();
-  const { state, stats, nextExp, tx } = hudRefs;
+  if (!mounted) mountDungeonHudDom();
+  const state = hudRefs?.state;
+  if (!state?.player) return;
+
   const p = state.player.rpg;
   const d = state.dungeon;
-  const st = stats();
+  const st = hudRefs.stats();
+  const tx = hudRefs.tx;
 
   const hpPct = Math.max(0, Math.min(100, Math.round(((p.hp ?? st.maxHp) / Math.max(1, st.maxHp)) * 100)));
   const mpPct = Math.max(0, Math.min(100, Math.round(((p.mp ?? st.maxMp) / Math.max(1, st.maxMp)) * 100)));
-  const reqExp = nextExp(p.level);
+  const reqExp = hudRefs.nextExp(p.level);
   const expPct = Math.max(0, Math.min(100, Math.round(((p.exp || 0) / Math.max(1, reqExp)) * 100)));
   const orbDots = '●'.repeat(atbState.orbs) + '○'.repeat(Math.max(0, atbState.maxOrbs - atbState.orbs));
 
@@ -257,7 +269,7 @@ export function refreshDungeonHudStatic() {
   const elOrbs = document.getElementById('hudPillOrbs');
 
   if (elJob) elJob.textContent = p.job === 'RANGER' ? '🏹' : p.job === 'MAGE' ? '🔮' : '🛡️';
-  if (elLv) elLv.textContent = `LV.${p.level}`;
+  if (elLv) elLv.textContent = d ? `${d.floor}F・LV.${p.level}` : `LV.${p.level}`;
   if (elHpFill) elHpFill.style.width = `${hpPct}%`;
   if (elHpTxt) elHpTxt.textContent = `${hpPct}%`;
   if (elMpFill) elMpFill.style.width = `${mpPct}%`;
@@ -278,14 +290,12 @@ export function refreshDungeonHudStatic() {
   if (detAtb) detAtb.textContent = `⚡ ${(atbState.requiredMs / 1000).toFixed(2)}s/動 (AGI ${st.agi || 10})`;
   if (detLoot && d) detLoot.textContent = `🪙 +${d.runGold || 0} G ｜ 💀 ${d.runKills || 0}`;
 
-  // 法師魔彈/近戰切換小掣
   const mageBtn = document.getElementById('hudMageModeBtn');
   if (mageBtn) {
     mageBtn.classList.toggle('hidden', p.job !== 'MAGE');
     mageBtn.textContent = state.mageAtkMode === 'melee' ? tx('🦯近戰(0MP)', '🦯Melee') : tx('🔮魔彈', '🔮Bolt');
   }
 
-  // 右側工具列徽章
   const beltBadge = document.getElementById('dockBeltBadge');
   if (beltBadge) beltBadge.textContent = `${(p.belt || []).length}/8`;
   const statBadge = document.getElementById('dockStatBadge');
@@ -294,7 +304,6 @@ export function refreshDungeonHudStatic() {
     statBadge.textContent = p.unspentStatPoints;
   }
 
-  // 渲染右下角 4 個 Gamepad 技能鍵
   const sGrid = document.getElementById('hudSkillsGrid');
   if (sGrid) {
     const jobSkills = SKILLS[p.job] || [];
@@ -305,7 +314,7 @@ export function refreshDungeonHudStatic() {
       const sid = eqSkills[i];
       const sk = jobSkills.find((x) => x[0] === sid);
       if (!sid || !sk) {
-        return `<button type="button" class="hud-skill-btn empty" disabled><small>${i + 1}</small><span>空槽</span></button>`;
+        return `<button type="button" class="hud-skill-btn empty" disabled><span class="sk-key">${i + 1}</span><b class="sk-name">空槽</b></button>`;
       }
       const cd = d?.cooldowns?.[sid] || 0;
       const noMp = (p.mp ?? 0) < sk[4];
@@ -321,17 +330,39 @@ export function refreshDungeonHudStatic() {
   }
 }
 
-// 每幀 60fps 輕量更新：ATB 進度條、1 分鐘充能冷卻倒數、BOSS 暈眩/大招警告
 export function updateDungeonHudFrame(now) {
+  if (!mounted) mountDungeonHudDom();
+  const dv = document.getElementById('dungeonView');
+  const inDungeon = Boolean(dv && !dv.classList.contains('hidden') && hudRefs?.state?.dungeon);
+  document.body.classList.toggle('in-dungeon-mode', inDungeon);
+  if (!inDungeon) {
+    if (activeDrawer) toggleDrawer(null);
+    return;
+  }
+
+  // 自動偵測玩家血量、MP、腰帶、配點或冷卻變化，免改 app.js 自動同步按鈕！
+  const p = hudRefs.state.player?.rpg;
+  const d = hudRefs.state.dungeon;
+  if (p && d) {
+    const snapKey = [
+      d.floor, p.hp, p.mp, p.shield, p.level, p.exp, p.unspentStatPoints,
+      (p.belt || []).length, atbState.orbs, hudRefs.state.mageAtkMode,
+      hudRefs.state.lang, JSON.stringify(d.cooldowns || {}), (p.equippedSkills || []).join(',')
+    ].join('|');
+    if (snapKey !== lastSnapshotKey) {
+      lastSnapshotKey = snapKey;
+      refreshDungeonHudStatic();
+    }
+  }
+
   const fill = document.getElementById('hudAtbFill');
   const label = document.getElementById('hudAtbLabel');
   const orbsLbl = document.getElementById('hudAtbOrbsLabel');
   const chargeBtn = document.getElementById('hudChargeBtn');
   const chargeTxt = document.getElementById('hudChargeBtnTxt');
   const bossBanner = document.getElementById('hudBossStatusBanner');
-  if (!fill || !hudRefs?.state?.dungeon) return;
+  if (!fill || !d) return;
 
-  const d = hudRefs.state.dungeon;
   const ratio = Math.min(1, atbState.progressMs / Math.max(1, atbState.requiredMs));
   fill.style.width = `${(ratio * 100).toFixed(1)}%`;
   fill.classList.toggle('ready', ratio >= 1);
@@ -344,7 +375,6 @@ export function updateDungeonHudFrame(now) {
   const orbDots = '●'.repeat(atbState.orbs) + '○'.repeat(Math.max(0, atbState.maxOrbs - atbState.orbs));
   if (orbsLbl) orbsLbl.textContent = `⚛️ ${orbDots}`;
 
-  // 充能鍵 60 秒罰時倒數顯示
   if (chargeBtn && chargeTxt) {
     if (now < atbState.chargeCooldownUntil) {
       const remainSec = Math.ceil((atbState.chargeCooldownUntil - now) / 1000);
@@ -356,7 +386,6 @@ export function updateDungeonHudFrame(now) {
     }
   }
 
-  // BOSS 暈眩倒數或大招高危預警
   if (bossBanner) {
     if (d.bossStunUntil && now < d.bossStunUntil) {
       const s = ((d.bossStunUntil - now) / 1000).toFixed(1);
