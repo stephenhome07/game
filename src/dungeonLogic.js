@@ -1,4 +1,4 @@
-// src/dungeonLogic.js — 完整強化版（ATB 即時行動條 ＋ 三重受擊打擊感 ＋ 側向拋物線高對比扣血數字）
+// src/dungeonLogic.js — 每層回城陣修復 ＋ 陡峭化怪物曲線 ＋ 變異稀有怪(WARNING警報/5倍掉寶) ＋ ATB極速連動
 import {
   VIEWPORT_CONFIG, DROP_RATES, RARITY_TIERS, BASE_EQUIP_MATERIALS, SPECIAL_PREFIXES,
   CHEST_TIERS, BOSSES, SKILLS, ITEMS, EQUIP_ICON, getMobsForFloor
@@ -7,7 +7,9 @@ import {
   spawnProjectileFx, spawnChestOpenFx, spawnDeathBurstFx, spawnPickupFx
 } from './visualEngine.js';
 import {
-  DUNGEON_MAP_CONFIG, rollChestCountForFloor, rollChestTierForFloor, rollBalancedRarity
+  DUNGEON_MAP_CONFIG, BALANCE_CONFIG, RARE_MONSTER_CONFIG,
+  rollChestCountForFloor, rollChestTierForFloor, rollBalancedRarity,
+  rollIsRareForFloor, calcMonsterStatsForFloor
 } from './lootBalance.js';
 import {
   initAtbBattle, resetAtbForNewFloor, consumeResonanceOrb,
@@ -19,7 +21,88 @@ import {
 } from './dungeonHud.js';
 
 let hooks = null;
-let hurtSideToggle = 1; // 讓玩家扣血數字左右交替彈出，絕不重疊或遮頭頂
+let hurtSideToggle = 1;
+let rareStyleInjected = false;
+let rareWarningTimer = null;
+
+function ensureRareWarningStyle() {
+  if (rareStyleInjected) return;
+  rareStyleInjected = true;
+  const st = document.createElement('style');
+  st.textContent = `
+    @keyframes rareWarnPulse {
+      0%, 100% { transform: translate(-50%, 0) scale(1); box-shadow: 0 0 24px rgba(244,63,94,0.85), inset 0 0 18px rgba(251,191,36,0.45); }
+      50% { transform: translate(-50%, 0) scale(1.03); box-shadow: 0 0 40px rgba(251,191,36,0.95), inset 0 0 26px rgba(244,63,94,0.65); }
+    }
+    #rareMonsterWarningBanner {
+      position: absolute;
+      top: 58px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 48;
+      width: min(92%, 520px);
+      padding: 10px 16px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, rgba(69, 10, 26, 0.96), rgba(30, 11, 54, 0.96));
+      border: 2px solid #fbbf24;
+      color: #fef08a;
+      text-align: center;
+      pointer-events: none;
+      animation: rareWarnPulse 0.65s ease-in-out infinite;
+      backdrop-filter: blur(6px);
+    }
+    #rareMonsterWarningBanner .rw-title {
+      font-size: 14px;
+      font-weight: 900;
+      letter-spacing: 1px;
+      color: #fda4af;
+      text-shadow: 0 0 8px rgba(244,63,94,0.9);
+    }
+    #rareMonsterWarningBanner .rw-sub {
+      font-size: 12px;
+      font-weight: 700;
+      color: #fde047;
+      margin-top: 3px;
+    }
+  `;
+  document.head.appendChild(st);
+}
+
+// 觸發變異稀有怪出場紅金閃爍 POPUP WARNING 橫幅 ＋ 震屏與戰報
+export function triggerRareMonsterWarning(rareEnemy) {
+  if (!rareEnemy || !hooks) return;
+  ensureRareWarningStyle();
+  const { tx, log, showToast, state } = hooks;
+  const fl = state.dungeon?.floor || 1;
+  const mName = tx(rareEnemy.nameZh || rareEnemy.name, rareEnemy.nameEn || rareEnemy.name);
+  const multTxt = rareEnemy.rareMult ? `${rareEnemy.rareMult}x` : '3~5x';
+
+  flashStage('crit');
+  triggerPlayerHitFeedback(true, false);
+
+  const stage = document.querySelector('#dungeonView .dungeon-stage') || document.body;
+  let banner = document.getElementById('rareMonsterWarningBanner');
+  if (!banner) {
+    banner = document.createElement('div');
+    banner.id = 'rareMonsterWarningBanner';
+    stage.appendChild(banner);
+  }
+  banner.innerHTML = `
+    <div class="rw-title">⚠️ WARNING：高能量變異稀有怪出沒！</div>
+    <div class="rw-sub">🌟 Lv.${rareEnemy.level}【${mName}】現身 ${fl}F（戰力 ${multTxt}｜擊殺 5 倍金幣＆高階秘寶）</div>
+  `;
+  banner.classList.remove('hidden');
+  if (rareWarningTimer) clearTimeout(rareWarningTimer);
+  rareWarningTimer = setTimeout(() => {
+    banner?.remove();
+  }, 4600);
+
+  showToast?.(tx(`⚠️ 警告！本層出現變異稀有怪【${mName}】！`, `⚠️ RARE MONSTER [${mName}] appeared!`), 'loot');
+  log?.(tx(
+    `🌟【⚠️ 稀有警報】${fl}F 偵測到變異稀有怪 Lv.${rareEnemy.level}【${mName}】（能力 ${multTxt}｜擊殺享 5 倍賞金與 5 倍神裝率）！`,
+    `🌟 [WARNING] Rare Mutant Lv.${rareEnemy.level} ${mName} (${multTxt} stats, 5x Gold & High-Tier Loot) spawned on ${fl}F!`
+  ), 'gold');
+}
 
 export function initDungeonLogic(cb) {
   hooks = cb;
@@ -57,7 +140,8 @@ export function initDungeonLogic(cb) {
     renderBelt: () => hooks?.renderBelt?.(),
     onHudUpdate: refreshDungeonHudStatic,
     onAtbNotReady: flashAtbNotReady,
-    onFrameTick: updateDungeonHudFrame
+    onFrameTick: updateDungeonHudFrame,
+    onRareMonsterSpawn: triggerRareMonsterWarning
   });
 }
 
@@ -188,7 +272,10 @@ export function generateEquipment(floor, source = 'mob') {
     if (floor >= m.minF) mat = m;
   }
 
-  const hasSpecialPrefix = Math.random() < DROP_RATES.specialPrefixRate;
+  const specialRate = source === 'rare_mob'
+    ? Math.min(0.45, (DROP_RATES.specialPrefixRate || 0.05) * 4)
+    : DROP_RATES.specialPrefixRate;
+  const hasSpecialPrefix = Math.random() < specialRate;
   const chosenPrefix = hasSpecialPrefix ? pick(SPECIAL_PREFIXES) : null;
   const pfxZh = chosenPrefix ? chosenPrefix.zh : '';
   const pfxBonus = chosenPrefix ? { ...chosenPrefix.statBonus } : null;
@@ -245,7 +332,7 @@ export function generateEquipment(floor, source = 'mob') {
   };
 }
 
-// ==================== 拋物線側向跳字（避開角色頭頂與怪物名牌） ====================
+// ==================== 拋物線側向跳字 ====================
 export function floatText(x, y, text, kind = 'damage', customColor = null) {
   const d = hooks?.state?.dungeon;
   const c = document.getElementById('dungeonCanvas');
@@ -258,21 +345,15 @@ export function floatText(x, y, text, kind = 'damage', customColor = null) {
   const isOnPlayer = (x === d.player.x && y === d.player.y);
   const isBossUltHit = isOnPlayer && String(text).includes('💥 -');
 
-  // BOSS 大招破盾失敗時亦自動觸發重型受擊紅霧震屏與火花
   if (isBossUltHit) {
     triggerPlayerHitFeedback(true, false);
     spawnDeathBurstFx(d.player.x, d.player.y, '#ff1e42', true);
   }
 
-  let finalKind = kind;
-  let finalText = text;
-  if (isBossUltHit) {
-    finalKind = 'player-hurt';
-  }
-
+  let finalKind = isBossUltHit ? 'player-hurt' : kind;
   const el = document.createElement('div');
   el.className = `float-number ${finalKind}`;
-  el.textContent = finalText;
+  el.textContent = text;
 
   if (customColor && finalKind !== 'player-hurt') {
     el.style.color = customColor;
@@ -285,7 +366,6 @@ export function floatText(x, y, text, kind = 'damage', customColor = null) {
   const vy = y - (d.player.y - half);
 
   if (finalKind === 'player-hurt' || finalKind === 'shield-hit') {
-    // 玩家扣血：向角色左右兩肩外側拋物線彈出，絕不壓在頭頂正上方！
     hurtSideToggle *= -1;
     const startOffsetX = hurtSideToggle * Math.max(20, tileW * 0.42);
     const arcX = hurtSideToggle * (32 + rand(20));
@@ -295,7 +375,6 @@ export function floatText(x, y, text, kind = 'damage', customColor = null) {
     el.style.setProperty('--arc-x', `${arcX}px`);
     el.style.setProperty('--arc-y', `${arcY}px`);
   } else {
-    // 怪物扣血 / 拾取提示：帶隨機微幅左右扇形散開，避開怪物頭頂名牌
     const spreadX = (Math.random() - 0.5) * 44;
     const arcY = -(48 + rand(20));
     el.style.left = `${rect.left + (vx + 0.5) * tileW}px`;
@@ -381,9 +460,28 @@ export function createDungeon(floor) {
   const endRoom = rooms[rooms.length - 1] || startRoom;
   const playerPos = { x: startRoom.cx, y: startRoom.cy };
 
+  // 先決定每層回城魔法陣座標（確保普通層層層必出，且不與起點或樓梯重疊）
+  const midRoom = rooms[Math.floor(rooms.length / 2)] || startRoom;
+  let portalX = isBoss ? Math.floor(size / 2) - 2 : midRoom.cx;
+  let portalY = isBoss ? 5 : midRoom.cy;
+  if (!isBoss) {
+    if ((portalX === playerPos.x && portalY === playerPos.y) || (portalX === endRoom.cx && portalY === endRoom.cy)) {
+      const altX = midRoom.x + 1;
+      const altY = midRoom.y + 1;
+      if (grid[altY]?.[altX] === 1) {
+        portalX = altX;
+        portalY = altY;
+      } else if (grid[playerPos.y]?.[playerPos.x + 1] === 1) {
+        portalX = playerPos.x + 1;
+        portalY = playerPos.y;
+      }
+    }
+  }
+
   const enemies = [];
   const chests = [];
   const groundDrops = [];
+  let spawnedRareEnemy = null;
 
   if (isBoss) {
     const bossCfg = BOSSES[Math.min(BOSSES.length - 1, Math.floor(floor / 5) - 1)];
@@ -414,28 +512,32 @@ export function createDungeon(floor) {
         if (mx === playerPos.x && my === playerPos.y) continue;
       }
       const tpl = pick(mobPool);
-      const isElite = floor >= 3 && Math.random() < 0.12;
-      const lv = Math.max(1, floor + rand(3) - 1 + (isElite ? 2 : 0));
-      const baseHp = Math.round((26 + floor * 11) * (tpl.hpMult || 1) * (isElite ? 1.45 : 1));
-      const basePow = Math.round((10 + floor * 2.5) * (tpl.atkMult || 1) * (isElite ? 1.2 : 1));
+      const isRare = rollIsRareForFloor(floor, enemies);
+      const isElite = !isRare && floor >= BALANCE_CONFIG.eliteMinFloor && Math.random() < BALANCE_CONFIG.eliteChance;
+      const lv = Math.max(1, floor + rand(3) - 1 + (isRare ? 4 : (isElite ? 2 : 0)));
+      const calc = calcMonsterStatsForFloor(floor, tpl, { isElite, isRare });
 
-      enemies.push({
+      const mobObj = {
         id: `mob_${floor}_${i}_${rand(999)}`,
         mobId: tpl.id,
+        isRare,
+        rareMult: calc.rareMult,
         isElite,
         flying: !!tpl.flying,
         level: lv,
         x: mx,
         y: my,
-        name: tpl.zh,
-        nameZh: tpl.zh,
-        nameEn: tpl.en,
-        accent: tpl.accent,
-        hp: baseHp,
-        maxHp: baseHp,
-        power: basePow,
-        icon: '👾'
-      });
+        name: isRare ? `變異・${tpl.zh}` : tpl.zh,
+        nameZh: isRare ? `變異・${tpl.zh}` : tpl.zh,
+        nameEn: isRare ? `Mutant ${tpl.en}` : tpl.en,
+        accent: isRare ? '#f43f5e' : tpl.accent,
+        hp: calc.hp,
+        maxHp: calc.hp,
+        power: calc.power,
+        icon: isRare ? '🌟' : '👾'
+      };
+      enemies.push(mobObj);
+      if (isRare) spawnedRareEnemy = mobObj;
     }
 
     const chestCount = rollChestCountForFloor(floor);
@@ -446,6 +548,7 @@ export function createDungeon(floor) {
       const cy = crm.y + rand(crm.h);
       if (grid[cy]?.[cx] !== 1) continue;
       if ((cx === playerPos.x && cy === playerPos.y) || (cx === endRoom.cx && cy === endRoom.cy)) continue;
+      if (cx === portalX && cy === portalY) continue;
       if (chests.some((ch) => ch.x === cx && ch.y === cy)) continue;
 
       const tier = rollChestTierForFloor(floor);
@@ -460,13 +563,6 @@ export function createDungeon(floor) {
     }
   }
 
-  const midRoom = rooms[Math.floor(rooms.length / 2)] || startRoom;
-  let portalX = isBoss ? Math.floor(size / 2) - 2 : midRoom.cx;
-  let portalY = isBoss ? 5 : midRoom.cy;
-  if (!isBoss && portalX === endRoom.cx && portalY === endRoom.cy) {
-    portalX = Math.max(1, portalX - 1);
-  }
-
   state.dungeon = {
     floor,
     size,
@@ -478,7 +574,8 @@ export function createDungeon(floor) {
     groundDrops,
     tiles: {
       stairs: { x: isBoss ? Math.floor(size / 2) : endRoom.cx, y: isBoss ? 3 : endRoom.cy, active: !isBoss },
-      portal: { x: portalX, y: portalY, active: !isBoss && floor % 3 === 0 }
+      // 修復：普通層每層必出回城魔法陣；BOSS 層於擊敗 BOSS 後開啟
+      portal: { x: portalX, y: portalY, active: !isBoss && BALANCE_CONFIG.portalEveryNormalFloor !== false }
     },
     discovered: new Set(),
     cooldowns: state.dungeon?.cooldowns || {},
@@ -492,6 +589,10 @@ export function createDungeon(floor) {
 
   revealAround(playerPos.x, playerPos.y);
   resetAtbForNewFloor(isBrandNewRun);
+
+  if (spawnedRareEnemy) {
+    setTimeout(() => triggerRareMonsterWarning(spawnedRareEnemy), 120);
+  }
 }
 
 function findNearbyDropTiles(originX, originY, count) {
@@ -712,6 +813,7 @@ export function dealDamage(enemy, rawDmg, label) {
 
   if (enemy.hp <= 0) {
     const isBoss = !!enemy.isBoss || d.floor % 5 === 0;
+    const isRare = !!enemy.isRare;
     d.enemies = d.enemies.filter((e) => e !== enemy);
     d.runKills++;
 
@@ -721,13 +823,15 @@ export function dealDamage(enemy, rawDmg, label) {
       p.hp = Math.min(st.maxHp, (p.hp ?? st.maxHp) + heal);
     }
 
-    const eliteMult = enemy.isElite ? 1.8 : 1.0;
-    const expGain = Math.round((isBoss ? (12 + 4 * Math.pow(d.floor, 1.25)) * 8 : (12 + 4 * Math.pow(d.floor, 1.25))) * eliteMult);
+    const expMult = isRare
+      ? (RARE_MONSTER_CONFIG.expMult || 5.0)
+      : (enemy.isElite ? 1.8 : 1.0);
+    const expGain = Math.round((isBoss ? (12 + 4 * Math.pow(d.floor, 1.25)) * 8 : (12 + 4 * Math.pow(d.floor, 1.25))) * expMult);
     d.runExp += expGain;
     p.exp += expGain;
     levelUp();
 
-    spawnDeathBurstFx(enemy.x, enemy.y, enemy.accent || (isBoss ? '#ff4f79' : '#50e0e1'), isBoss);
+    spawnDeathBurstFx(enemy.x, enemy.y, isRare ? '#fde047' : (enemy.accent || (isBoss ? '#ff4f79' : '#50e0e1')), isBoss || isRare);
 
     const drops = [];
     const luk = p.baseStats?.luk || 10;
@@ -763,7 +867,31 @@ export function dealDamage(enemy, rawDmg, label) {
         drops.push({ kind: 'equip', item: eq2, rarity: eq2.rarity, slot: eq2.slot });
       }
       log(tx(`🏆 擊敗守關首領【${enemy.nameZh}】！已解鎖 ${Math.min(100, d.floor + 1)}F 出發點，快去拾取地上寶物！`, `🏆 Defeated Boss ${enemy.nameEn}!`), 'gold');
-      showToast(tx(`🏆 首領擊破！已解鎖 ${Math.min(100, d.floor + 1)}F 傳送點！`, `🏆 Boss Defeated!`), 'loot');
+      showToast(tx(`🏆 首領擊破！已解鎖 ${Math.min(100, d.floor + 1)}F 傳送點！`, '🏆 Boss Defeated!'), 'loot');
+    } else if (isRare) {
+      // 變異稀有怪專屬：5 倍金錢 ＋ 必掉高階權重裝備 ＋ 額外 5 倍爆裝檢定 ＋ 全服捷報
+      const totalRareGold = Math.max(10, Math.round((6 + d.floor * 3 + rand(6)) * gMult * (RARE_MONSTER_CONFIG.goldMult || 5.0)));
+      const pile1 = Math.ceil(totalRareGold * 0.6);
+      const pile2 = Math.max(2, totalRareGold - pile1);
+      drops.push({ kind: 'gold', amount: pile1 });
+      drops.push({ kind: 'gold', amount: pile2 });
+      drops.push({ kind: 'potion', potionType: rollPotionTypeForFloor(d.floor) });
+
+      const rareEq1 = generateEquipment(d.floor, 'rare_mob');
+      drops.push({ kind: 'equip', item: rareEq1, rarity: rareEq1.rarity, slot: rareEq1.slot });
+
+      const bonusEqRate = Math.min(0.75, ((DROP_RATES.mobEquipChance || 0.12) + lukEquipBonus) * (RARE_MONSTER_CONFIG.highTierLootMult || 5.0));
+      if (Math.random() < bonusEqRate) {
+        const rareEq2 = generateEquipment(d.floor, 'rare_mob');
+        drops.push({ kind: 'equip', item: rareEq2, rarity: rareEq2.rarity, slot: rareEq2.slot });
+      }
+
+      flashStage('loot');
+      log(tx(`🌟 奇蹟討伐！成功擊敗【${enemy.nameZh}】，獲得 5 倍經驗與滿地稀有秘寶！`, `🌟 Slain Rare Mutant ${enemy.nameEn}! 5x Gold & Rare Loot dropped!`), 'gold');
+      showToast(tx(`🌟 討伐變異稀有怪成功！快拾取 5 倍秘寶！`, `🌟 Rare Mutant Defeated!`), 'loot');
+      if (broadcastEvent) {
+        broadcastEvent(`🌟 稀有狩獵！在 ${d.floor}F 成功討伐了變異稀有怪【${enemy.nameZh}】！`);
+      }
     } else {
       if (Math.random() < DROP_RATES.mobGoldChance || enemy.isElite) {
         const goldAmt = Math.max(1, Math.round((6 + d.floor * 3 + rand(6)) * gMult * (enemy.isElite ? 2.2 : 1)));
@@ -989,7 +1117,7 @@ export function enemyTurn(fromAtbTick = false) {
         continue;
       }
       const wMit = p.job === 'WARRIOR' && p.talents?.A2 ? (1 - p.talents.A2 * 0.08) : 1;
-      let rawDmg = Math.max(3, Math.floor(((e.power || 14) + rand(6) - st.phyDef * 0.25) * wMit));
+      const rawDmg = Math.max(3, Math.floor(((e.power || 14) + rand(6) - st.phyDef * 0.25) * wMit));
       let dmg = rawDmg;
       let absorbed = 0;
 
@@ -1000,9 +1128,8 @@ export function enemyTurn(fromAtbTick = false) {
       }
       p.hp = (p.hp ?? st.maxHp) - dmg;
 
-      // 觸發強烈受擊回饋：邊緣血霧、鏡頭震動、火花爆裂與側向高對比扣血膠囊！
       if (dmg > 0) {
-        const isHeavy = dmg >= st.maxHp * 0.16 || !!e.isBoss || !!e.isElite;
+        const isHeavy = dmg >= st.maxHp * 0.16 || !!e.isBoss || !!e.isRare || !!e.isElite;
         triggerPlayerHitFeedback(isHeavy, false);
         spawnDeathBurstFx(d.player.x, d.player.y, '#ff2e55', false);
         floatText(d.player.x, d.player.y, `💔 -${dmg}`, 'player-hurt');
@@ -1010,7 +1137,7 @@ export function enemyTurn(fromAtbTick = false) {
         triggerPlayerHitFeedback(false, true);
         floatText(d.player.x, d.player.y, `🛡️ -${absorbed}`, 'shield-hit');
       }
-    } else if (dist <= 8) {
+    } else if (dist <= (e.isRare ? 10 : 8)) {
       const dx = Math.sign(d.player.x - e.x), dy = Math.sign(d.player.y - e.y);
       const cand = Math.abs(d.player.x - e.x) >= Math.abs(d.player.y - e.y)
         ? [[e.x + dx, e.y], [e.x, e.y + dy]]
