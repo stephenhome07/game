@@ -1,11 +1,12 @@
-// src/atbBattle.js — 免改 app.js 版：ATB 行動條、3格能量珠(答錯罰1分鐘)、怪物再生、BOSS 15秒反擊破盾
+// src/atbBattle.js — 2倍極速戰鬥 ＋ 非戰鬥0.24秒流暢跑圖(兼容多人) ＋ 稀有怪再生警報 ＋ BOSS反擊破盾
 import { BOSSES, getMobsForFloor } from './gameData.js';
-import { DUNGEON_MAP_CONFIG } from './lootBalance.js';
+import {
+  DUNGEON_MAP_CONFIG, SPEED_CONFIG, BALANCE_CONFIG,
+  rollIsRareForFloor, calcMonsterStatsForFloor
+} from './lootBalance.js';
 
 const MAX_ORBS = 3;
-const WRONG_CHARGE_CD_MS = 60000; // 答錯罰 1 分鐘 (60,000ms) 充能冷卻
-const MONSTER_TICK_MS = 2000;     // 小怪每 2.0 秒一動
-const BOSS_TICK_MS = 1650;        // BOSS 每 1.65 秒一動
+const WRONG_CHARGE_CD_MS = 60000; // 答錯罰 1 分鐘 (60000ms) 充能冷卻
 const BOSS_STUN_MS = 5000;        // 破盾成功暈眩 BOSS 5 秒
 
 let hooks = null;
@@ -15,8 +16,8 @@ let inAtbExec = false;
 let keyBound = false;
 
 export const atbState = {
-  progressMs: 2400,
-  requiredMs: 2100,
+  progressMs: 1080,
+  requiredMs: 950,
   orbs: 1,
   maxOrbs: MAX_ORBS,
   chargeCooldownUntil: 0,
@@ -24,6 +25,7 @@ export const atbState = {
   respawnAccumMs: 0,
   nextBossUltAt: 0,
   bossUltWarning: false,
+  inCombatZone: false,
   queuedAction: null,
   lastFloor: null
 };
@@ -32,7 +34,23 @@ const rand = (n) => Math.floor(Math.random() * n);
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 
 export function calcAtbRequiredMs(agi = 10) {
-  return Math.round(Math.max(1200, 2400 / (1 + Math.max(0, agi) * 0.012)));
+  return Math.round(
+    Math.max(
+      SPEED_CONFIG.minAtbMs,
+      SPEED_CONFIG.baseAtbMs / (1 + Math.max(0, agi) * SPEED_CONFIG.agiFactor)
+    )
+  );
+}
+
+// 檢查玩家周圍警戒範圍（預設 4 格）內是否有存活怪物（兼容單人與日後多人各自判定）
+export function isPlayerInCombatZone(dungeon = hooks?.state?.dungeon) {
+  if (!dungeon || !Array.isArray(dungeon.enemies) || !dungeon.enemies.length) return false;
+  const r = SPEED_CONFIG.combatAlertRadius || 4;
+  const px = dungeon.player.x;
+  const py = dungeon.player.y;
+  return dungeon.enemies.some(
+    (e) => e.hp > 0 && Math.max(Math.abs(e.x - px), Math.abs(e.y - py)) <= r
+  );
 }
 
 function isModalOpen() {
@@ -45,7 +63,7 @@ function isDungeonActive() {
   return Boolean(hooks?.state?.dungeon && dv && !dv.classList.contains('hidden'));
 }
 
-// 免改 app.js：呼叫原生 askQuiz 後自動注入左上角「反擊 BOSS / 充能答題」標題與自訂秒數
+// 免改 app.js：呼叫原生 askQuiz 後自動注入「反擊 BOSS / 充能答題」標題與自訂秒數
 function openAtbQuiz(kind, onCorrect, onWrong, { titleLabel = '', durationMs = 12000 } = {}) {
   if (!hooks?.askQuiz) return;
   hooks.askQuiz(kind, onCorrect, onWrong);
@@ -126,8 +144,9 @@ export function resetAtbForNewFloor(isNewRun = false) {
   if (d) {
     d.bossStunUntil = 0;
     atbState.lastFloor = d.floor;
+    atbState.inCombatZone = isPlayerInCombatZone(d);
     atbState.nextBossUltAt = (d.floor % 5 === 0)
-      ? performance.now() + 12000 + Math.random() * 6000
+      ? performance.now() + 10000 + Math.random() * 4500
       : 0;
   }
 }
@@ -187,8 +206,9 @@ export function performAtbAction(type, execFn) {
   const st = hooks.stats();
   atbState.requiredMs = calcAtbRequiredMs(st.agi || 10);
 
+  // 尚未儲滿時支援預輸入排隊（門檻放寬至 45%，連按方向鍵跑圖絲滑不漏鍵）
   if (atbState.progressMs < atbState.requiredMs) {
-    if (atbState.progressMs / atbState.requiredMs >= 0.65) {
+    if (atbState.progressMs / atbState.requiredMs >= 0.45) {
       atbState.queuedAction = { type, execFn };
     } else {
       hooks.onAtbNotReady?.();
@@ -196,7 +216,9 @@ export function performAtbAction(type, execFn) {
     return;
   }
 
-  const prevX = d.player.x, prevY = d.player.y;
+  const wasOutOfCombat = !isPlayerInCombatZone(d);
+  const prevX = d.player.x;
+  const prevY = d.player.y;
   const prevEnemyCount = d.enemies.length;
   const prevEnemyHpSum = d.enemies.reduce((s, e) => s + e.hp, 0);
   const prevOpenedChests = (d.chests || []).filter((c) => c.opened).length;
@@ -214,16 +236,28 @@ export function performAtbAction(type, execFn) {
   if (!curD) return;
   const floorChanged = curD !== d;
   const moved = curD.player.x !== prevX || curD.player.y !== prevY;
-  const combatHappened = curD.enemies.length !== prevEnemyCount ||
-    curD.enemies.reduce((s, e) => s + e.hp, 0) !== prevEnemyHpSum ||
-    hooks.state.player.rpg.mp !== prevMp ||
-    (hooks.state.player.rpg.shield || 0) !== prevShield;
+  const combatHappened = curD.enemies.length !== prevEnemyCount
+    || curD.enemies.reduce((s, e) => s + e.hp, 0) !== prevEnemyHpSum
+    || hooks.state.player.rpg.mp !== prevMp
+    || (hooks.state.player.rpg.shield || 0) !== prevShield;
   const chestOpened = (curD.chests || []).filter((c) => c.opened).length !== prevOpenedChests;
+  const nowInCombat = isPlayerInCombatZone(curD);
+  atbState.inCombatZone = nowInCombat;
 
   if (floorChanged) {
     resetAtbForNewFloor(false);
-  } else if (type === 'wait' || moved || combatHappened || chestOpened) {
+  } else if (combatHappened || chestOpened || type === 'wait') {
+    // 攻擊、施放技能、開寶箱或原地待機：消耗完整 100% ATB
     atbState.progressMs = 0;
+    atbState.queuedAction = null;
+  } else if (moved) {
+    // 純移動：若移動前後均不在怪物 4 格警戒圈內，僅消耗 25% ATB（約 0.24 秒即可連走下一步！）
+    if (wasOutOfCombat && !nowInCombat) {
+      const fastCost = Math.max(0.1, Math.min(1, SPEED_CONFIG.outOfCombatMoveCost ?? 0.25));
+      atbState.progressMs = Math.round(atbState.requiredMs * (1 - fastCost));
+    } else {
+      atbState.progressMs = 0;
+    }
     atbState.queuedAction = null;
   }
   hooks.onHudUpdate?.();
@@ -251,30 +285,39 @@ function tryRespawnMonster() {
   const pool = getMobsForFloor(d.floor);
   if (!pool?.length) return;
   const tpl = pick(pool);
-  const isElite = d.floor >= 4 && Math.random() < 0.10;
-  const lv = Math.max(1, d.floor + rand(3) - 1 + (isElite ? 2 : 0));
-  const baseHp = Math.round((26 + d.floor * 11) * (tpl.hpMult || 1) * (isElite ? 1.45 : 1));
-  const basePow = Math.round((10 + d.floor * 2.5) * (tpl.atkMult || 1) * (isElite ? 1.2 : 1));
 
-  d.enemies.push({
+  const isRare = rollIsRareForFloor(d.floor, d.enemies);
+  const isElite = !isRare && d.floor >= BALANCE_CONFIG.eliteMinFloor && Math.random() < BALANCE_CONFIG.eliteChance;
+  const lv = Math.max(1, d.floor + rand(3) - 1 + (isRare ? 4 : (isElite ? 2 : 0)));
+  const calc = calcMonsterStatsForFloor(d.floor, tpl, { isElite, isRare });
+
+  const spawned = {
     id: `mob_re_${d.floor}_${Date.now()}_${rand(999)}`,
     mobId: tpl.id,
+    isRare,
+    rareMult: calc.rareMult,
     isElite,
     flying: !!tpl.flying,
     level: lv,
     x: mx,
     y: my,
-    name: tpl.zh,
-    nameZh: tpl.zh,
-    nameEn: tpl.en,
-    accent: tpl.accent,
-    hp: baseHp,
-    maxHp: baseHp,
-    power: basePow,
-    icon: '👾'
-  });
+    name: isRare ? `變異・${tpl.zh}` : tpl.zh,
+    nameZh: isRare ? `變異・${tpl.zh}` : tpl.zh,
+    nameEn: isRare ? `Mutant ${tpl.en}` : tpl.en,
+    accent: isRare ? '#f43f5e' : tpl.accent,
+    hp: calc.hp,
+    maxHp: calc.hp,
+    power: calc.power,
+    icon: isRare ? '🌟' : '👾'
+  };
 
-  hooks.log?.(hooks.tx('👾 迷宮深處傳來動靜，新的怪物現身了…', '👾 A new monster emerged in the distance...'));
+  d.enemies.push(spawned);
+
+  if (isRare) {
+    hooks.onRareMonsterSpawn?.(spawned);
+  } else {
+    hooks.log?.(hooks.tx('👾 迷宮深處傳來動靜，新的怪物現身了…', '👾 A new monster emerged in the distance...'));
+  }
 }
 
 function triggerBossUltimateCounter() {
@@ -297,7 +340,7 @@ function triggerBossUltimateCounter() {
       const st = hooks.stats();
       d.bossStunUntil = performance.now() + BOSS_STUN_MS;
       atbState.progressMs = atbState.requiredMs;
-      atbState.nextBossUltAt = performance.now() + BOSS_STUN_MS + 12000 + Math.random() * 6000;
+      atbState.nextBossUltAt = performance.now() + BOSS_STUN_MS + 10500 + Math.random() * 4500;
 
       const counterDmg = Math.max(10, Math.round(Math.max(st.phyAtk || 20, st.magAtk || 20) * 1.65));
       if (boss.hp > 0) {
@@ -313,7 +356,7 @@ function triggerBossUltimateCounter() {
     () => {
       const st = hooks.stats();
       const p = state.player.rpg;
-      atbState.nextBossUltAt = performance.now() + 12000 + Math.random() * 6000;
+      atbState.nextBossUltAt = performance.now() + 10500 + Math.random() * 4500;
 
       let ultDmg = Math.max(12, Math.round(st.maxHp * 0.36));
       if (p.shield > 0) {
@@ -357,7 +400,6 @@ function loopAtb(now) {
   lastTs = now;
 
   if (hooks) {
-    // 隨時同步城鎮 / 迷宮全螢幕狀態與 HUD 顯示
     hooks.onFrameTick?.(now);
 
     if (isDungeonActive()) {
@@ -369,6 +411,7 @@ function loopAtb(now) {
       if (!isModalOpen()) {
         const st = hooks.stats();
         atbState.requiredMs = calcAtbRequiredMs(st.agi || 10);
+        atbState.inCombatZone = isPlayerInCombatZone(d);
 
         if (atbState.progressMs < atbState.requiredMs) {
           atbState.progressMs = Math.min(atbState.requiredMs, atbState.progressMs + dt);
@@ -382,7 +425,7 @@ function loopAtb(now) {
         const isBossFloor = d.floor % 5 === 0;
         const bossStunned = isBossFloor && d.bossStunUntil && now < d.bossStunUntil;
         if (!bossStunned) {
-          const tickInterval = isBossFloor ? BOSS_TICK_MS : MONSTER_TICK_MS;
+          const tickInterval = isBossFloor ? SPEED_CONFIG.bossTickMs : SPEED_CONFIG.monsterTickMs;
           atbState.monsterAccumMs += dt;
           if (atbState.monsterAccumMs >= tickInterval) {
             atbState.monsterAccumMs %= tickInterval;
@@ -402,7 +445,7 @@ function loopAtb(now) {
 
         if (isBossFloor && !d.bossDefeated && d.enemies.length > 0 && !bossStunned) {
           if (!atbState.nextBossUltAt) {
-            atbState.nextBossUltAt = now + 13000;
+            atbState.nextBossUltAt = now + 11000;
           }
           atbState.bossUltWarning = (atbState.nextBossUltAt - now <= 2800 && atbState.nextBossUltAt > now);
           if (now >= atbState.nextBossUltAt) {
