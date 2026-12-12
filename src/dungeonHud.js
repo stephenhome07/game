@@ -1,4 +1,5 @@
-// src/dungeonHud.js — Step 1B 完整版：visualViewport 防遮擋 ＋ 右上角一鍵收合選單 ＋ iPad/長直版常駐戰報＆全服特別消息整合
+// src/dungeonHud.js — Step 1C 穩定強化版：
+// 修復長直版選單裁切 ＋ 摺機/iPad底欄避障 ＋ 根治WARNING閃退消失 ＋ 角色飛向技能三階充能特效
 import { SKILLS } from './gameData.js';
 import { toggleMiniMapOverlay } from './visualEngine.js';
 import { atbState } from './atbBattle.js';
@@ -12,16 +13,55 @@ let viewportBound = false;
 let lastSnapshotKey = '';
 let seenBroadcastKeys = new Set();
 let logPrependsNewest = null;
+let shakeTimer = null;
+let bottomLiftOn = localStorage.getItem('hoyu.hudBottomLift') === '1';
+
+const ORB_TIER_FX = {
+  1: {
+    cls: 'orb-tier-1',
+    tagZh: '⚡×1.25',
+    tagEn: '⚡×1.25',
+    color: '#34d399',
+    glow: '0 0 16px #10b981, 0 0 28px #34d399'
+  },
+  2: {
+    cls: 'orb-tier-2',
+    tagZh: '🔥×1.50',
+    tagEn: '🔥×1.50',
+    color: '#e879f9',
+    glow: '0 0 18px #a855f7, 0 0 32px #e879f9'
+  },
+  3: {
+    cls: 'orb-tier-3',
+    tagZh: '👑×1.85',
+    tagEn: '👑×1.85',
+    color: '#fde047',
+    glow: '0 0 20px #f59e0b, 0 0 36px #f43f5e'
+  }
+};
 
 export function initDungeonHud(refs) {
   hudRefs = refs;
   ensureHudStylesheet();
   bindVisualViewportSync();
+  applyBottomLiftClass();
+
+  window.addEventListener('hoyu:charge-orb-success', (e) => {
+    const orbs = e?.detail?.orbs || atbState.orbs || 1;
+    playChargeFlyToSkillsFx(orbs);
+  });
+
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', mountDungeonHudDom);
   } else {
     mountDungeonHudDom();
   }
+}
+
+function applyBottomLiftClass() {
+  document.body?.classList.toggle('hud-lift-bottom', bottomLiftOn);
+  const btn = document.getElementById('dockBottomLiftBtn');
+  if (btn) btn.classList.toggle('active-toggle', bottomLiftOn);
 }
 
 function ensureHudStylesheet() {
@@ -33,19 +73,20 @@ function ensureHudStylesheet() {
   document.head.appendChild(link);
 }
 
-// 動態對齊真實可視區域（解決 iPad / 手機 Chrome 網址列與分頁列遮住血條，並計算正方形畫布最佳尺寸）
+// 精準計算真實可視高度（取 innerHeight、clientHeight 與 visualViewport 最小值，防止摺機/iPad 系統列遮擋）
 function syncVisualViewport() {
   const vv = window.visualViewport;
-  const vvh = vv ? vv.height : window.innerHeight;
-  const vvTop = vv ? vv.offsetTop : 0;
+  const docH = document.documentElement?.clientHeight || window.innerHeight;
+  const rawH = vv ? Math.min(vv.height, window.innerHeight) : Math.min(window.innerHeight, docH);
+  const vvTop = vv ? Math.max(0, vv.offsetTop) : 0;
 
   const root = document.documentElement;
-  root.style.setProperty('--vvh', `${Math.round(vvh)}px`);
+  root.style.setProperty('--vvh', `${Math.round(rawH)}px`);
   root.style.setProperty('--vv-top', `${Math.round(vvTop)}px`);
 
   const wrap = document.getElementById('hudCanvasWrap');
   if (wrap && wrap.clientWidth > 0 && wrap.clientHeight > 0) {
-    const bestSquare = Math.max(180, Math.floor(Math.min(wrap.clientWidth, wrap.clientHeight)));
+    const bestSquare = Math.max(160, Math.floor(Math.min(wrap.clientWidth, wrap.clientHeight)));
     root.style.setProperty('--hud-canvas-size', `${bestSquare}px`);
   }
 }
@@ -55,17 +96,17 @@ function bindVisualViewportSync() {
   viewportBound = true;
   syncVisualViewport();
   window.addEventListener('resize', syncVisualViewport, { passive: true });
-  window.addEventListener('orientationchange', () => setTimeout(syncVisualViewport, 120), { passive: true });
+  window.addEventListener('orientationchange', () => setTimeout(syncVisualViewport, 140), { passive: true });
   if (window.visualViewport) {
     window.visualViewport.addEventListener('resize', syncVisualViewport, { passive: true });
     window.visualViewport.addEventListener('scroll', syncVisualViewport, { passive: true });
   }
 }
 
-// 玩家受擊視覺回饋：邊緣鮮紅血霧 ＋ 鏡頭物理震動 ＋ 狀態膠囊閃紅
+// 玩家受擊視覺回饋：僅震動 #hudCanvasWrap 畫布，絕不碰 .dungeon-stage，並在結束後清除 class
 export function triggerPlayerHitFeedback(isHeavy = false, isShield = false) {
   const vig = document.getElementById('hudDamageVignette');
-  const stage = document.querySelector('#dungeonView .dungeon-stage');
+  const wrap = document.getElementById('hudCanvasWrap');
   const pill = document.getElementById('hudStatusPillBtn');
 
   if (vig) {
@@ -74,16 +115,91 @@ export function triggerPlayerHitFeedback(isHeavy = false, isShield = false) {
     vig.classList.add(isShield ? 'active-shield' : (isHeavy ? 'active-heavy' : 'active-blood'));
   }
 
-  if (stage && !isShield) {
-    stage.classList.remove('player-hurt-shake', 'player-heavy-shake');
-    void stage.offsetWidth;
-    stage.classList.add(isHeavy ? 'player-heavy-shake' : 'player-hurt-shake');
+  if (wrap && !isShield) {
+    wrap.classList.remove('canvas-hurt-shake', 'canvas-heavy-shake');
+    void wrap.offsetWidth;
+    const cls = isHeavy ? 'canvas-heavy-shake' : 'canvas-hurt-shake';
+    wrap.classList.add(cls);
+    if (shakeTimer) clearTimeout(shakeTimer);
+    shakeTimer = setTimeout(() => {
+      wrap.classList.remove('canvas-hurt-shake', 'canvas-heavy-shake');
+    }, 400);
   }
 
   if (pill && !isShield) {
     pill.classList.add('pill-hurt-flash');
     setTimeout(() => pill.classList.remove('pill-hurt-flash'), 320);
   }
+}
+
+// 充能成功特效：由迷宮中央（玩家角色位置）射出能量流光飛入右下角 4 個技能格！
+export function playChargeFlyToSkillsFx(orbCount = 1) {
+  const canvas = document.getElementById('dungeonCanvas');
+  const sGrid = document.getElementById('hudSkillsGrid');
+  if (!canvas || !sGrid) return;
+
+  const tierCfg = ORB_TIER_FX[Math.min(3, Math.max(1, orbCount))] || ORB_TIER_FX[1];
+  const cRect = canvas.getBoundingClientRect();
+  if (!cRect.width || !cRect.height) return;
+
+  // 玩家角色永遠位於迷宮視角正中央
+  const startX = cRect.left + cRect.width / 2;
+  const startY = cRect.top + cRect.height / 2;
+
+  // 1. 角色腳下爆開共鳴能量環
+  const ring = document.createElement('div');
+  ring.className = 'hud-charge-burst-ring';
+  ring.style.left = `${startX}px`;
+  ring.style.top = `${startY}px`;
+  ring.style.border = `3px solid ${tierCfg.color}`;
+  ring.style.boxShadow = tierCfg.glow;
+  document.body.appendChild(ring);
+  setTimeout(() => ring.remove(), 560);
+
+  // 2. 向每個已裝備的技能掣（若全空則向第 1 格）發射弧線能量球
+  const allBtns = Array.from(sGrid.querySelectorAll('.hud-skill-btn'));
+  const targets = allBtns.filter((b) => !b.classList.contains('empty'));
+  const finalTargets = targets.length ? targets : allBtns.slice(0, 1);
+
+  finalTargets.forEach((btn, idx) => {
+    const tRect = btn.getBoundingClientRect();
+    const endX = tRect.left + tRect.width / 2;
+    const endY = tRect.top + tRect.height / 2;
+
+    const orbEl = document.createElement('div');
+    orbEl.className = 'hud-flying-orb';
+    orbEl.style.background = `radial-gradient(circle, #ffffff 0%, ${tierCfg.color} 55%, transparent 100%)`;
+    orbEl.style.boxShadow = tierCfg.glow;
+    document.body.appendChild(orbEl);
+
+    // 二次貝茲曲線控制點（向上微彎拋射，充滿動感）
+    const ctrlX = (startX + endX) * 0.5 + (idx % 2 === 0 ? 42 : -36);
+    const ctrlY = Math.min(startY, endY) - (55 + idx * 14);
+    const dur = 430 + idx * 55;
+    const t0 = performance.now();
+
+    const stepOrb = (now) => {
+      const rawT = Math.min(1, (now - t0) / dur);
+      const t = 1 - Math.pow(1 - rawT, 2.2); // Ease-out 加速衝入技能格
+      const inv = 1 - t;
+      const x = inv * inv * startX + 2 * inv * t * ctrlX + t * t * endX;
+      const y = inv * inv * startY + 2 * inv * t * ctrlY + t * t * endY;
+      const sc = 0.85 + Math.sin(t * Math.PI) * 0.55;
+
+      orbEl.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) scale(${sc.toFixed(2)})`;
+
+      if (rawT < 1) {
+        requestAnimationFrame(stepOrb);
+      } else {
+        orbEl.remove();
+        btn.classList.remove('skill-charge-hit');
+        void btn.offsetWidth;
+        btn.classList.add('skill-charge-hit');
+        setTimeout(() => btn.classList.remove('skill-charge-hit'), 450);
+      }
+    };
+    requestAnimationFrame(stepOrb);
+  });
 }
 
 function toggleRightMenu(forceState = null) {
@@ -135,7 +251,6 @@ function observeBattleLogAutoScroll(logEl) {
   obs.observe(logEl, { childList: true });
 }
 
-// 同步讀取全服特別消息（BOSS首殺、神裝降臨、變異稀有怪、逢5/10等突破）並寫入常駐戰報與置頂捷報列
 function syncWorldBroadcasts() {
   const chatArr = hudRefs?.state?.chat;
   if (!Array.isArray(chatArr) || !chatArr.length) return;
@@ -207,7 +322,7 @@ function mountDungeonHudDom() {
   vignette.id = 'hudDamageVignette';
   stage.appendChild(vignette);
 
-  // 1. 頂部安全狀態與選單列（左：HP/MP/LV/能量珠膠囊；右：小地圖 ＋ ☰ 一鍵選單）
+  // 1. 頂部安全狀態與選單列
   const topBarRow = document.createElement('div');
   topBarRow.id = 'hudTopBarRow';
   topBarRow.innerHTML = `
@@ -238,7 +353,7 @@ function mountDungeonHudDom() {
     </div>
   `;
 
-  // 2. 將迷宮畫布包入彈性置中容器，確保長直版與 iPad 均自動撐到最大且不溢出
+  // 2. 迷宮畫布彈性置中容器（BOSS 預警橫幅亦內嵌於此，不推擠按鍵）
   const canvasWrap = document.createElement('div');
   canvasWrap.id = 'hudCanvasWrap';
   canvasWrap.className = 'hud-canvas-wrap';
@@ -246,14 +361,24 @@ function mountDungeonHudDom() {
   stage.insertBefore(canvasWrap, canvas);
   canvasWrap.appendChild(canvas);
 
-  // 將右上角浮動小地圖掣整合至頂欄右側（與 ☰ 選單並排）
+  const bossBanner = document.createElement('div');
+  bossBanner.id = 'hudBossStatusBanner';
+  bossBanner.className = 'hud-boss-status hidden';
+  canvasWrap.appendChild(bossBanner);
+
+  // ResizeObserver：當容器高度變化時即時同步正方形畫布大小
+  if (window.ResizeObserver) {
+    const ro = new ResizeObserver(() => syncVisualViewport());
+    ro.observe(canvasWrap);
+  }
+
   const floatMapBtn = document.getElementById('floatingMiniMapBtn');
   const rightActions = document.getElementById('hudTopRightActions');
   if (floatMapBtn && rightActions) {
     rightActions.insertBefore(floatMapBtn, rightActions.firstChild);
   }
 
-  // 3. 右上角一鍵展開／隱藏工具選單（預設隱藏，釋放 100% 迷宮闊度）
+  // 3. 右上角一鍵展開／隱藏工具選單（新增「⬆️ 底鍵避障」專治摺機/iPad 系統列）
   const rightDock = document.createElement('aside');
   rightDock.id = 'hudRightMiniDock';
   rightDock.className = 'collapsed';
@@ -269,6 +394,12 @@ function mountDungeonHudDom() {
     </button>
     <button type="button" class="dock-btn" data-dock="zoom">
       <i>🔍</i><span>視角縮放</span>
+    </button>
+    <button type="button" class="dock-btn ${bottomLiftOn ? 'active-toggle' : ''}" id="dockBottomLiftBtn" data-dock="bottomlift">
+      <i>⬆️</i><span>底鍵避障</span>
+    </button>
+    <button type="button" class="dock-btn" data-dock="minimap">
+      <i>🗺️</i><span>開關地圖</span>
     </button>
     <button type="button" class="dock-btn danger" data-dock="retreat">
       <i>🚪</i><span>緊急撤退回城</span>
@@ -289,16 +420,14 @@ function mountDungeonHudDom() {
   `;
   stage.appendChild(drawer);
 
-  // 5. 畫面下方：常駐戰報＆全服捷報視窗 ＋ ATB 行動條 ＋ 十字鍵與技能艙
+  // 5. 畫面下方：常駐戰報 ＋ ATB 行動條 ＋ 十字鍵與技能艙
   const gamepad = document.createElement('div');
   gamepad.id = 'hudGamepadOverlay';
   gamepad.innerHTML = `
-    <div id="hudBossStatusBanner" class="hud-boss-status hidden"></div>
-
     <div id="hudLiveFeedPanel">
       <div id="hudWorldBroadcastBar" title="全服即時特別消息">
         <span>📢</span>
-        <span id="hudWorldBroadcastText">全服頻道連線中｜首殺 BOSS、神裝、稀有怪與升等突破將即時廣播！</span>
+        <span id="hudWorldBroadcastText">全服頻道連線中｜首殺BOSS、神裝、稀有怪與升等突破將即時廣播！</span>
       </div>
       <div id="hudLiveLogHost"></div>
     </div>
@@ -347,6 +476,7 @@ function mountDungeonHudDom() {
   }
 
   bindHudEvents();
+  applyBottomLiftClass();
   requestAnimationFrame(syncVisualViewport);
 }
 
@@ -365,7 +495,6 @@ function bindHudEvents() {
     toggleRightMenu();
   });
 
-  // 點擊迷宮畫布時自動收起展開中的選單或狀態卡，保持視野乾淨
   document.getElementById('dungeonCanvas')?.addEventListener('pointerdown', () => {
     if (menuOpen) toggleRightMenu(false);
     if (statusExpanded) {
@@ -423,8 +552,16 @@ function bindHudEvents() {
     const btn = e.target.closest('[data-dock]');
     if (!btn || !hudRefs) return;
     const action = btn.dataset.dock;
-    toggleRightMenu(false);
 
+    if (action === 'bottomlift') {
+      bottomLiftOn = !bottomLiftOn;
+      localStorage.setItem('hoyu.hudBottomLift', bottomLiftOn ? '1' : '0');
+      applyBottomLiftClass();
+      requestAnimationFrame(syncVisualViewport);
+      return;
+    }
+
+    toggleRightMenu(false);
     if (action === 'belt') toggleDrawer('belt');
     else if (action === 'minimap') toggleMiniMapOverlay();
     else if (action === 'stat') document.getElementById('quickStat')?.click();
@@ -462,7 +599,8 @@ export function refreshDungeonHudStatic() {
   const mpPct = Math.max(0, Math.min(100, Math.round(((p.mp ?? st.maxMp) / Math.max(1, st.maxMp)) * 100)));
   const reqExp = hudRefs.nextExp(p.level);
   const expPct = Math.max(0, Math.min(100, Math.round(((p.exp || 0) / Math.max(1, reqExp)) * 100)));
-  const orbDots = '●'.repeat(atbState.orbs) + '○'.repeat(Math.max(0, atbState.maxOrbs - atbState.orbs));
+  const orbs = Math.max(0, Math.min(atbState.maxOrbs, atbState.orbs || 0));
+  const orbDots = '●'.repeat(orbs) + '○'.repeat(Math.max(0, atbState.maxOrbs - orbs));
 
   const elJob = document.getElementById('hudPillJob');
   const elLv = document.getElementById('hudPillLv');
@@ -478,7 +616,7 @@ export function refreshDungeonHudStatic() {
   if (elHpTxt) elHpTxt.textContent = `${hpPct}%`;
   if (elMpFill) elMpFill.style.width = `${mpPct}%`;
   if (elMpTxt) elMpTxt.textContent = `${mpPct}%`;
-  if (elOrbs) elOrbs.textContent = `⚛️ ${orbDots}`;
+  if (elOrbs) elOrbs.textContent = `⚛️${orbDots}`;
 
   const detHp = document.getElementById('hudDetHp');
   const detMp = document.getElementById('hudDetMp');
@@ -491,7 +629,7 @@ export function refreshDungeonHudStatic() {
   if (detMp) detMp.textContent = `${p.mp ?? st.maxMp} / ${st.maxMp}`;
   if (detExp) detExp.textContent = `${p.exp || 0} / ${reqExp} (${expPct}%)`;
   if (detExpFill) detExpFill.style.width = `${expPct}%`;
-  if (detAtb) detAtb.textContent = `⚡ ${(atbState.requiredMs / 1000).toFixed(2)}s/動 (跑圖 ${(atbState.requiredMs * 0.25 / 1000).toFixed(2)}s)`;
+  if (detAtb) detAtb.textContent = `⚡ ${(atbState.requiredMs / 1000).toFixed(2)}s/動 (跑圖${(atbState.requiredMs * 0.25 / 1000).toFixed(2)}s)`;
   if (detLoot && d) detLoot.textContent = `🪙 +${d.runGold || 0} G ｜ 💀 ${d.runKills || 0}`;
 
   const mageBtn = document.getElementById('hudMageModeBtn');
@@ -512,7 +650,6 @@ export function refreshDungeonHudStatic() {
     statBadge.textContent = unspent;
   }
 
-  // 右上角 ☰ 選單外顯提示章：優先提示未用配點（金章），其次提示腰帶已滿（紅章）
   const menuAlert = document.getElementById('hudMenuAlertBadge');
   if (menuAlert) {
     if (unspent > 0) {
@@ -530,22 +667,27 @@ export function refreshDungeonHudStatic() {
   if (sGrid) {
     const jobSkills = SKILLS[p.job] || [];
     const eqSkills = p.equippedSkills || [null, null, null, null];
-    const hasOrb = atbState.orbs > 0;
+    const tierMeta = ORB_TIER_FX[orbs] || null;
 
     sGrid.innerHTML = [0, 1, 2, 3].map((i) => {
       const sid = eqSkills[i];
       const sk = jobSkills.find((x) => x[0] === sid);
       if (!sid || !sk) {
-        return `<button type="button" class="hud-skill-btn empty" disabled><span class="sk-key">${i + 1}</span><b class="sk-name">空槽</b></button>`;
+        return `<button type="button" class="hud-skill-btn empty" disabled><span class="sk-key">${i + 1}</span><b class="sk-name">${tx('空槽', 'Empty')}</b></button>`;
       }
       const cd = d?.cooldowns?.[sid] || 0;
       const noMp = (p.mp ?? 0) < sk[4];
-      const orbClass = hasOrb && !cd && !noMp ? 'orb-boosted' : '';
+      const tierCls = tierMeta && !cd && !noMp ? tierMeta.cls : '';
+      const tierBadge = tierMeta && !cd && !noMp
+        ? `<em class="sk-tier-tag">${tx(tierMeta.tagZh, tierMeta.tagEn)}</em>`
+        : '';
+
       return `
-        <button type="button" class="hud-skill-btn ${orbClass}" data-hud-skill="${sid}" ${cd > 0 || noMp ? 'disabled' : ''}>
+        <button type="button" class="hud-skill-btn ${tierCls}" data-hud-skill="${sid}" ${cd > 0 || noMp ? 'disabled' : ''}>
           <span class="sk-key">${i + 1}</span>
+          ${tierBadge}
           <b class="sk-name">${tx(sk[1], sk[2])}</b>
-          <small class="sk-meta">${cd > 0 ? `⏳CD:${cd}` : `💧${sk[4]}${hasOrb ? ' ⚡滿力' : ''}`}</small>
+          <small class="sk-meta">${cd > 0 ? `⏳CD:${cd}` : `💧${sk[4]}${orbs === 3 ? ' 👑CD-1' : ''}`}</small>
         </button>
       `;
     }).join('');
@@ -569,7 +711,6 @@ export function updateDungeonHudFrame(now) {
     requestAnimationFrame(syncVisualViewport);
   }
 
-  // 確保 visualEngine 動態生成的右上角小地圖掣自動歸位到頂欄右側
   const floatMapBtn = document.getElementById('floatingMiniMapBtn');
   const rightActions = document.getElementById('hudTopRightActions');
   if (floatMapBtn && rightActions && floatMapBtn.parentElement !== rightActions) {
@@ -600,9 +741,9 @@ export function updateDungeonHudFrame(now) {
   const bossBanner = document.getElementById('hudBossStatusBanner');
   if (!fill || !d) return;
 
-  const ratio = Math.min(1, atbState.progressMs / Math.max(1, atbState.requiredMs));
+  const ratio = Math.max(0, Math.min(1, atbState.progressMs / Math.max(1, atbState.requiredMs)));
   const fastMode = !atbState.inCombatZone;
-  fill.style.width = `${(ratio * 100).toFixed(1)}%`;
+  fill.style.transform = `scaleX(${ratio.toFixed(3)})`;
   fill.classList.toggle('ready', ratio >= 1 && !fastMode);
   fill.classList.toggle('fast-ready', ratio >= 1 && fastMode);
 
@@ -616,17 +757,22 @@ export function updateDungeonHudFrame(now) {
     }
   }
 
-  const orbDots = '●'.repeat(atbState.orbs) + '○'.repeat(Math.max(0, atbState.maxOrbs - atbState.orbs));
-  if (orbsLbl) orbsLbl.textContent = `⚛️ ${orbDots}`;
+  const orbs = Math.max(0, Math.min(atbState.maxOrbs, atbState.orbs || 0));
+  const tierHint = orbs === 3 ? '👑×1.85' : orbs === 2 ? '🔥×1.50' : orbs === 1 ? '⚡×1.25' : '';
+  const orbDots = '●'.repeat(orbs) + '○'.repeat(Math.max(0, atbState.maxOrbs - orbs));
+  if (orbsLbl) orbsLbl.textContent = `⚛️ ${orbDots} ${tierHint}`;
 
   if (chargeBtn && chargeTxt) {
     if (now < atbState.chargeCooldownUntil) {
       const remainSec = Math.ceil((atbState.chargeCooldownUntil - now) / 1000);
       chargeBtn.classList.add('cooldown');
+      chargeBtn.classList.remove('maxed');
       chargeTxt.textContent = `🔒 ${remainSec}s`;
     } else {
       chargeBtn.classList.remove('cooldown');
-      chargeTxt.textContent = atbState.orbs >= atbState.maxOrbs ? '已滿' : '充能';
+      const isMax = orbs >= atbState.maxOrbs;
+      chargeBtn.classList.toggle('maxed', isMax);
+      chargeTxt.textContent = isMax ? hudRefs.tx('MAX!', 'MAX!') : hudRefs.tx('充能', 'Charge');
     }
   }
 
@@ -634,7 +780,7 @@ export function updateDungeonHudFrame(now) {
     if (d.bossStunUntil && now < d.bossStunUntil) {
       const s = ((d.bossStunUntil - now) / 1000).toFixed(1);
       bossBanner.className = 'hud-boss-status stun';
-      bossBanner.textContent = `💫 BOSS 破盾暈眩中 (${s}s) — 受傷 +25% 快輸出！`;
+      bossBanner.textContent = `💫 BOSS 破盾暈眩中 (${s}s) — 受傷+25% 快輸出！`;
     } else if (atbState.bossUltWarning) {
       bossBanner.className = 'hud-boss-status danger';
       bossBanner.textContent = `⚠️ 高危能量反應！BOSS 即將施放大招，準備 15 秒反擊答題！`;
