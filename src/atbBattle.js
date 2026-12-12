@@ -1,21 +1,23 @@
-// src/atbBattle.js — FF7 式 ATB 行動條、3 格理科能量珠(答錯罰1分鐘)、怪物慢速再生與 BOSS 15秒反擊破盾
-import { BOSSES, ITEMS, getMobsForFloor } from './gameData.js';
+// src/atbBattle.js — 免改 app.js 版：ATB 行動條、3格能量珠(答錯罰1分鐘)、怪物再生、BOSS 15秒反擊破盾
+import { BOSSES, getMobsForFloor } from './gameData.js';
 import { DUNGEON_MAP_CONFIG } from './lootBalance.js';
 
 const MAX_ORBS = 3;
 const WRONG_CHARGE_CD_MS = 60000; // 答錯罰 1 分鐘 (60,000ms) 充能冷卻
-const MONSTER_TICK_MS = 2000;     // 普通怪物每 2.0 秒一動
+const MONSTER_TICK_MS = 2000;     // 小怪每 2.0 秒一動
 const BOSS_TICK_MS = 1650;        // BOSS 每 1.65 秒一動
 const BOSS_STUN_MS = 5000;        // 破盾成功暈眩 BOSS 5 秒
 
 let hooks = null;
 let rafId = null;
 let lastTs = 0;
+let inAtbExec = false;
+let keyBound = false;
 
 export const atbState = {
   progressMs: 2400,
   requiredMs: 2100,
-  orbs: 0,
+  orbs: 1,
   maxOrbs: MAX_ORBS,
   chargeCooldownUntil: 0,
   monsterAccumMs: 0,
@@ -30,7 +32,6 @@ const rand = (n) => Math.floor(Math.random() * n);
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 
 export function calcAtbRequiredMs(agi = 10) {
-  // AGI=10 -> ~2.14s；AGI=45 -> ~1.56s；最快封頂 1.20s
   return Math.round(Math.max(1200, 2400 / (1 + Math.max(0, agi) * 0.012)));
 }
 
@@ -44,9 +45,66 @@ function isDungeonActive() {
   return Boolean(hooks?.state?.dungeon && dv && !dv.classList.contains('hidden'));
 }
 
+// 免改 app.js：呼叫原生 askQuiz 後自動注入左上角「反擊 BOSS / 充能答題」標題與自訂秒數
+function openAtbQuiz(kind, onCorrect, onWrong, { titleLabel = '', durationMs = 12000 } = {}) {
+  if (!hooks?.askQuiz) return;
+  hooks.askQuiz(kind, onCorrect, onWrong);
+
+  const subEl = document.getElementById('quizSubject');
+  if (subEl && titleLabel) {
+    subEl.textContent = `${titleLabel} ｜ ${subEl.textContent}`;
+  }
+
+  const st = hooks.state;
+  if (durationMs && durationMs !== 12000 && st?.quizTimerId) {
+    clearInterval(st.quizTimerId);
+    const startAt = Date.now();
+    const timerEl = document.getElementById('quizTimer');
+    const barEl = document.getElementById('quizTimerBar');
+    if (timerEl) timerEl.textContent = String(Math.ceil(durationMs / 1000));
+    if (barEl) barEl.style.width = '100%';
+
+    st.quizTimerId = setInterval(() => {
+      if (!st.pending) {
+        clearInterval(st.quizTimerId);
+        st.quizTimerId = null;
+        return;
+      }
+      const remain = Math.max(0, durationMs - (Date.now() - startAt));
+      if (timerEl) timerEl.textContent = String(Math.ceil(remain / 1000));
+      if (barEl) barEl.style.width = `${(remain / durationMs) * 100}%`;
+      if (remain <= 0) {
+        clearInterval(st.quizTimerId);
+        st.quizTimerId = null;
+        const pending = st.pending;
+        st.pending = null;
+        if (pending) {
+          const rec = st.player?.rpg?.statsRecord;
+          if (rec) rec.quizTotal = (rec.quizTotal || 0) + 1;
+          const expTxt = st.lang === 'zh' ? (pending.q?.exp_zh || '') : (pending.q?.exp_en || pending.q?.exp_zh || '');
+          hooks.showToast?.(hooks.tx(`⏰ 逾時未答！${expTxt}`, `⏰ Time up! ${expTxt}`), 'bad');
+          document.getElementById('modalLayer')?.classList.add('hidden');
+          document.getElementById('quizModal')?.classList.add('hidden');
+          pending.onWrong?.();
+        }
+      }
+    }, 100);
+  }
+}
+
 export function initAtbBattle(cb) {
   hooks = cb;
-  if (hooks?.state) hooks.state.atbMode = true;
+  if (!keyBound) {
+    keyBound = true;
+    window.addEventListener('keydown', (e) => {
+      const tag = document.activeElement?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.key === 'c' || e.key === 'C') {
+        e.preventDefault();
+        triggerChargeOrbQuiz();
+      }
+    });
+  }
   if (!rafId) {
     lastTs = performance.now();
     rafId = requestAnimationFrame(loopAtb);
@@ -56,28 +114,24 @@ export function initAtbBattle(cb) {
 export function resetAtbForNewFloor(isNewRun = false) {
   const st = hooks?.stats ? hooks.stats() : { agi: 10 };
   atbState.requiredMs = calcAtbRequiredMs(st.agi || 10);
-  atbState.progressMs = atbState.requiredMs; // 入場滿 Bar 可即刻行第一步
+  atbState.progressMs = atbState.requiredMs;
   atbState.monsterAccumMs = 0;
   atbState.respawnAccumMs = 0;
   atbState.queuedAction = null;
   if (isNewRun) {
-    atbState.orbs = 1; // 開局送 1 粒能量珠體驗爽感
+    atbState.orbs = 1;
     atbState.chargeCooldownUntil = 0;
   }
   const d = hooks?.state?.dungeon;
   if (d) {
     d.bossStunUntil = 0;
     atbState.lastFloor = d.floor;
-    if (d.floor % 5 === 0) {
-      // BOSS 每 12~18 秒（落於 10~20 秒區間）出一次大招
-      atbState.nextBossUltAt = performance.now() + 12000 + Math.random() * 6000;
-    } else {
-      atbState.nextBossUltAt = 0;
-    }
+    atbState.nextBossUltAt = (d.floor % 5 === 0)
+      ? performance.now() + 12000 + Math.random() * 6000
+      : 0;
   }
 }
 
-// 供技能施放時自動呼叫：有珠扣 1 粒瞬發 100% 滿力；無珠返回 false 出基礎威力
 export function consumeResonanceOrb() {
   if (atbState.orbs > 0) {
     atbState.orbs--;
@@ -87,10 +141,9 @@ export function consumeResonanceOrb() {
   return false;
 }
 
-// 玩家點擊「⚡ 充能」主動答題儲珠
 export function triggerChargeOrbQuiz() {
   if (!hooks || !isDungeonActive() || isModalOpen()) return;
-  const { tx, showToast, askQuiz, log, floatText, state } = hooks;
+  const { tx, showToast, log, floatText, state } = hooks;
   const now = performance.now();
 
   if (atbState.orbs >= MAX_ORBS) {
@@ -103,7 +156,7 @@ export function triggerChargeOrbQuiz() {
     return;
   }
 
-  askQuiz(
+  openAtbQuiz(
     'charge',
     () => {
       atbState.orbs = Math.min(MAX_ORBS, atbState.orbs + 1);
@@ -119,22 +172,22 @@ export function triggerChargeOrbQuiz() {
       log(tx('🔒 充能失敗，理科共鳴器過熱冷卻 60 秒！', 'Charge failed! 60s cooldown.'), 'bad');
       hooks.onHudUpdate?.();
     },
-    {
-      titleLabel: tx('⚡ 充能答題', '⚡ Charge Orb'),
-      durationMs: 12000
-    }
+    { titleLabel: tx('⚡ 充能答題', '⚡ Charge Orb'), durationMs: 12000 }
   );
 }
 
-// 包裝玩家所有需要消耗 ATB 行動條的動作（移動、普攻、技能）
 export function performAtbAction(type, execFn) {
   if (!hooks || !isDungeonActive() || isModalOpen()) return;
+  if (inAtbExec) {
+    execFn();
+    return;
+  }
+
   const d = hooks.state.dungeon;
   const st = hooks.stats();
   atbState.requiredMs = calcAtbRequiredMs(st.agi || 10);
 
   if (atbState.progressMs < atbState.requiredMs) {
-    // 差少少滿 Bar (≥65%) 允許預輸入緩衝，滿 Bar 瞬間自動執行
     if (atbState.progressMs / atbState.requiredMs >= 0.65) {
       atbState.queuedAction = { type, execFn };
     } else {
@@ -148,17 +201,23 @@ export function performAtbAction(type, execFn) {
   const prevEnemyHpSum = d.enemies.reduce((s, e) => s + e.hp, 0);
   const prevOpenedChests = (d.chests || []).filter((c) => c.opened).length;
   const prevMp = hooks.state.player.rpg.mp;
+  const prevShield = hooks.state.player.rpg.shield || 0;
 
-  execFn();
+  inAtbExec = true;
+  try {
+    execFn();
+  } finally {
+    inAtbExec = false;
+  }
 
-  // 檢查是否真正發生有效行動（撞牆不浪費 ATB 條！）
   const curD = hooks.state.dungeon;
   if (!curD) return;
   const floorChanged = curD !== d;
   const moved = curD.player.x !== prevX || curD.player.y !== prevY;
   const combatHappened = curD.enemies.length !== prevEnemyCount ||
     curD.enemies.reduce((s, e) => s + e.hp, 0) !== prevEnemyHpSum ||
-    hooks.state.player.rpg.mp !== prevMp;
+    hooks.state.player.rpg.mp !== prevMp ||
+    (hooks.state.player.rpg.shield || 0) !== prevShield;
   const chestOpened = (curD.chests || []).filter((c) => c.opened).length !== prevOpenedChests;
 
   if (floorChanged) {
@@ -166,12 +225,10 @@ export function performAtbAction(type, execFn) {
   } else if (type === 'wait' || moved || combatHappened || chestOpened) {
     atbState.progressMs = 0;
     atbState.queuedAction = null;
-    hooks.updateCooldowns?.();
   }
   hooks.onHudUpdate?.();
 }
 
-// 非 BOSS 樓層：在遠離玩家 ≥9 格的房間慢慢再生怪物
 function tryRespawnMonster() {
   const d = hooks?.state?.dungeon;
   if (!d || d.floor % 5 === 0) return;
@@ -217,12 +274,11 @@ function tryRespawnMonster() {
     icon: '👾'
   });
 
-  hooks.log?.(hooks.tx('👾 迷宮深處傳來騷動，新的怪物現身了…', '👾 A new monster emerged in the distance...'));
+  hooks.log?.(hooks.tx('👾 迷宮深處傳來動靜，新的怪物現身了…', '👾 A new monster emerged in the distance...'));
 }
 
-// BOSS 每 12~18 秒發動全屏蓄力大招 -> 15 秒倒數答題破盾
-function triggerBossUltimateCounter(now) {
-  const { state, tx, askQuiz, log, showToast, floatText, dealDamage, flashStage, settleRun, renderAll, renderDungeon } = hooks;
+function triggerBossUltimateCounter() {
+  const { state, tx, log, showToast, floatText, dealDamage, flashStage, settleRun, renderAll, renderDungeon } = hooks;
   const d = state.dungeon;
   if (!d || d.floor % 5 !== 0 || d.bossDefeated) return;
   const boss = d.enemies.find((e) => e.isBoss) || d.enemies[0];
@@ -235,10 +291,9 @@ function triggerBossUltimateCounter(now) {
   flashStage?.('crit');
   showToast(tx(`⚠️ ${bossName} 正在蓄力施放【${gimmickName}】！限時 15 秒破盾！`, `⚠️ ${bossName} charging [${gimmickName}]! 15s to counter!`), 'bad');
 
-  askQuiz(
+  openAtbQuiz(
     'boss_counter',
     () => {
-      // 答對：斷招破盾 ＋ 反擊傷害 ＋ BOSS 暈眩 5 秒 ＋ 補滿玩家 ATB
       const st = hooks.stats();
       d.bossStunUntil = performance.now() + BOSS_STUN_MS;
       atbState.progressMs = atbState.requiredMs;
@@ -256,7 +311,6 @@ function triggerBossUltimateCounter(now) {
       hooks.onHudUpdate?.();
     },
     () => {
-      // 答錯或逾時：護盾破裂，承受 BOSS 大招傷害
       const st = hooks.stats();
       const p = state.player.rpg;
       atbState.nextBossUltAt = performance.now() + 12000 + Math.random() * 6000;
@@ -302,66 +356,64 @@ function loopAtb(now) {
   const dt = Math.min(120, Math.max(0, now - lastTs));
   lastTs = now;
 
-  if (hooks && isDungeonActive()) {
-    const d = hooks.state.dungeon;
-    if (atbState.lastFloor !== d.floor) {
-      resetAtbForNewFloor(false);
-    }
-
-    // 彈出問題框或選單時暫停計時，避免答題中途被小怪偷襲致死
-    if (!isModalOpen()) {
-      const st = hooks.stats();
-      atbState.requiredMs = calcAtbRequiredMs(st.agi || 10);
-
-      // 1. 推進玩家 ATB 行動條
-      if (atbState.progressMs < atbState.requiredMs) {
-        atbState.progressMs = Math.min(atbState.requiredMs, atbState.progressMs + dt);
-      }
-      if (atbState.progressMs >= atbState.requiredMs && atbState.queuedAction) {
-        const act = atbState.queuedAction;
-        atbState.queuedAction = null;
-        performAtbAction(act.type, act.execFn);
-      }
-
-      // 2. 推進怪物定時行動 (BOSS 暈眩期間停止行動)
-      const isBossFloor = d.floor % 5 === 0;
-      const bossStunned = isBossFloor && d.bossStunUntil && now < d.bossStunUntil;
-      if (!bossStunned) {
-        const tickInterval = isBossFloor ? BOSS_TICK_MS : MONSTER_TICK_MS;
-        atbState.monsterAccumMs += dt;
-        if (atbState.monsterAccumMs >= tickInterval) {
-          atbState.monsterAccumMs %= tickInterval;
-          hooks.enemyTurn?.(true);
-          hooks.renderAll?.();
-          hooks.renderDungeon?.();
-        }
-      }
-
-      // 3. 普通樓層慢速再生怪物
-      if (!isBossFloor) {
-        atbState.respawnAccumMs += dt;
-        if (atbState.respawnAccumMs >= DUNGEON_MAP_CONFIG.respawnIntervalMs) {
-          atbState.respawnAccumMs = 0;
-          tryRespawnMonster();
-        }
-      }
-
-      // 4. BOSS 大招蓄力觸發檢查（提前 2.5 秒顯示高危預警）
-      if (isBossFloor && !d.bossDefeated && d.enemies.length > 0 && !bossStunned) {
-        if (!atbState.nextBossUltAt) {
-          atbState.nextBossUltAt = now + 13000;
-        }
-        atbState.bossUltWarning = (atbState.nextBossUltAt - now <= 2800 && atbState.nextBossUltAt > now);
-        if (now >= atbState.nextBossUltAt) {
-          atbState.bossUltWarning = false;
-          triggerBossUltimateCounter(now);
-        }
-      } else {
-        atbState.bossUltWarning = false;
-      }
-    }
-
+  if (hooks) {
+    // 隨時同步城鎮 / 迷宮全螢幕狀態與 HUD 顯示
     hooks.onFrameTick?.(now);
+
+    if (isDungeonActive()) {
+      const d = hooks.state.dungeon;
+      if (atbState.lastFloor !== d.floor) {
+        resetAtbForNewFloor(false);
+      }
+
+      if (!isModalOpen()) {
+        const st = hooks.stats();
+        atbState.requiredMs = calcAtbRequiredMs(st.agi || 10);
+
+        if (atbState.progressMs < atbState.requiredMs) {
+          atbState.progressMs = Math.min(atbState.requiredMs, atbState.progressMs + dt);
+        }
+        if (atbState.progressMs >= atbState.requiredMs && atbState.queuedAction) {
+          const act = atbState.queuedAction;
+          atbState.queuedAction = null;
+          performAtbAction(act.type, act.execFn);
+        }
+
+        const isBossFloor = d.floor % 5 === 0;
+        const bossStunned = isBossFloor && d.bossStunUntil && now < d.bossStunUntil;
+        if (!bossStunned) {
+          const tickInterval = isBossFloor ? BOSS_TICK_MS : MONSTER_TICK_MS;
+          atbState.monsterAccumMs += dt;
+          if (atbState.monsterAccumMs >= tickInterval) {
+            atbState.monsterAccumMs %= tickInterval;
+            hooks.enemyTurn?.(true);
+            hooks.renderAll?.();
+            hooks.renderDungeon?.();
+          }
+        }
+
+        if (!isBossFloor) {
+          atbState.respawnAccumMs += dt;
+          if (atbState.respawnAccumMs >= DUNGEON_MAP_CONFIG.respawnIntervalMs) {
+            atbState.respawnAccumMs = 0;
+            tryRespawnMonster();
+          }
+        }
+
+        if (isBossFloor && !d.bossDefeated && d.enemies.length > 0 && !bossStunned) {
+          if (!atbState.nextBossUltAt) {
+            atbState.nextBossUltAt = now + 13000;
+          }
+          atbState.bossUltWarning = (atbState.nextBossUltAt - now <= 2800 && atbState.nextBossUltAt > now);
+          if (now >= atbState.nextBossUltAt) {
+            atbState.bossUltWarning = false;
+            triggerBossUltimateCounter();
+          }
+        } else {
+          atbState.bossUltWarning = false;
+        }
+      }
+    }
   }
 
   rafId = requestAnimationFrame(loopAtb);
