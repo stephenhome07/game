@@ -1,0 +1,405 @@
+/* src/hudOverlay.css — iPad / 摺機 / 手機全畫面零捲軸迷宮 HUD 與半透明 Gamepad */
+
+body.in-dungeon-mode {
+  overflow: hidden !important;
+}
+body.in-dungeon-mode .topbar,
+body.in-dungeon-mode .player-strip,
+body.in-dungeon-mode #dungeonView > .section-heading,
+body.in-dungeon-mode #dungeonView .side-panel,
+body.in-dungeon-mode #dungeonView .touch-controls,
+body.in-dungeon-mode #dungeonView #skillBar {
+  display: none !important;
+}
+
+body.in-dungeon-mode main,
+body.in-dungeon-mode #dungeonView {
+  padding: 4px !important;
+  margin: 0 !important;
+  height: 100dvh !important;
+  max-height: 100dvh !important;
+  box-sizing: border-box !important;
+}
+
+body.in-dungeon-mode #dungeonView .dungeon-layout {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) 62px !important;
+  gap: 6px !important;
+  height: calc(100dvh - 10px) !important;
+  align-items: stretch !important;
+}
+
+body.in-dungeon-mode #dungeonView .dungeon-stage {
+  position: relative !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  height: 100% !important;
+  overflow: hidden !important;
+  background: #030912;
+  border-radius: 10px;
+  padding: 4px !important;
+}
+
+body.in-dungeon-mode #dungeonView canvas#dungeonCanvas {
+  width: auto !important;
+  height: auto !important;
+  max-width: 100% !important;
+  max-height: 100% !important;
+  aspect-ratio: 1 / 1;
+  object-fit: contain;
+}
+
+/* ===== 左上角：收合式 HP/MP/能量珠 狀態膠囊 ===== */
+#hudTopStatusWrap {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 28;
+  max-width: min(72vw, 360px);
+}
+.hud-glass-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  background: rgba(5, 14, 26, 0.84);
+  border: 1.5px solid rgba(80, 224, 225, 0.75);
+  color: #f1f5f9;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.65);
+}
+.hud-pill-lv { color: #fde047; }
+.hud-pill-orbs { color: #d8b4fe; font-weight: 800; letter-spacing: 1px; }
+.hud-mini-bar {
+  position: relative;
+  width: 46px;
+  height: 13px;
+  background: rgba(15, 23, 42, 0.9);
+  border-radius: 99px;
+  overflow: hidden;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.hud-mini-bar i {
+  position: absolute;
+  left: 0; top: 0; bottom: 0;
+  width: 100%;
+  transition: width 0.2s ease;
+}
+.hud-mini-bar.hp i { background: linear-gradient(90deg, #ef4444, #f87171); }
+.hud-mini-bar.mp i { background: linear-gradient(90deg, #0284c7, #38bdf8); }
+.hud-mini-bar em {
+  position: relative;
+  z-index: 1;
+  font-style: normal;
+  font-size: 9px;
+  color: #fff;
+  text-shadow: 0 1px 2px #000;
+}
+
+.hud-status-dropdown {
+  margin-top: 6px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(5, 13, 24, 0.94);
+  border: 1.5px solid #50e0e1;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.85);
+  font-size: 12px;
+  color: #e2e8f0;
+}
+.hud-detail-row { display: flex; justify-content: space-between; margin-bottom: 4px; }
+.hud-detail-row.muted-row { color: #94a3b8; font-size: 11px; margin-top: 6px; margin-bottom: 0; }
+.hud-exp-track { height: 5px; background: #0f172a; border-radius: 99px; overflow: hidden; margin: 3px 0; }
+.hud-exp-track i { display: block; height: 100%; width: 0%; background: #fde047; }
+
+/* ===== 下方半透明 Gamepad 懸浮層 ===== */
+#hudGamepadOverlay {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
+  z-index: 24;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.hud-boss-status {
+  align-self: center;
+  padding: 5px 14px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 800;
+  text-align: center;
+  backdrop-filter: blur(4px);
+}
+.hud-boss-status.stun {
+  background: rgba(250, 204, 21, 0.22);
+  border: 1.5px solid #fde047;
+  color: #fef08a;
+}
+.hud-boss-status.danger {
+  background: rgba(225, 29, 72, 0.32);
+  border: 1.5px solid #fb7185;
+  color: #ffe4e6;
+  animation: pulseWarn 0.6s infinite alternate;
+}
+@keyframes pulseWarn { from { transform: scale(0.98); } to { transform: scale(1.03); } }
+
+.hud-atb-center {
+  align-self: center;
+  width: min(320px, 66vw);
+  background: rgba(4, 12, 22, 0.68);
+  padding: 4px 10px 6px;
+  border-radius: 8px;
+  border: 1px solid rgba(80, 224, 225, 0.4);
+  backdrop-filter: blur(4px);
+}
+.hud-atb-header {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 800;
+  color: #bae6fd;
+  margin-bottom: 3px;
+}
+.hud-atb-track {
+  height: 8px;
+  background: rgba(15, 23, 42, 0.95);
+  border-radius: 99px;
+  overflow: hidden;
+  border: 1px solid #1e3a5f;
+}
+.hud-atb-track.shake { animation: atbShake 0.22s; }
+@keyframes atbShake {
+  0%, 100% { transform: translateX(0); }
+  35% { transform: translateX(-4px); }
+  70% { transform: translateX(4px); }
+}
+.hud-atb-fill {
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, #06b6d4, #38bdf8);
+  transition: width 0.06s linear;
+}
+.hud-atb-fill.ready {
+  background: linear-gradient(90deg, #f59e0b, #fde047, #50e0e1);
+  box-shadow: 0 0 10px #fde047;
+}
+
+.hud-pad-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  width: 100%;
+}
+
+/* 左下十字 D-Pad */
+.hud-dpad {
+  pointer-events: auto;
+  display: grid;
+  grid-template-columns: repeat(3, 50px);
+  grid-template-rows: repeat(3, 50px);
+  gap: 4px;
+  touch-action: manipulation;
+  user-select: none;
+}
+.dpad-btn {
+  background: rgba(8, 22, 38, 0.56);
+  border: 1.5px solid rgba(80, 224, 225, 0.55);
+  color: #e0f2fe;
+  border-radius: 10px;
+  font-size: 18px;
+  font-weight: 900;
+  cursor: pointer;
+  backdrop-filter: blur(4px);
+  touch-action: manipulation;
+}
+.dpad-btn:active { background: rgba(80, 224, 225, 0.42); transform: scale(0.94); }
+.dpad-btn.up { grid-column: 2; grid-row: 1; }
+.dpad-btn.left { grid-column: 1; grid-row: 2; }
+.dpad-btn.center { grid-column: 2; grid-row: 2; font-size: 14px; color: #fde047; }
+.dpad-btn.right { grid-column: 3; grid-row: 2; }
+.dpad-btn.down { grid-column: 2; grid-row: 3; }
+
+/* 右下 Gamepad 動作與 4 技能區 */
+.hud-right-cluster {
+  pointer-events: auto;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  user-select: none;
+}
+.hud-core-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.hud-action-btn {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  font-size: 11px;
+  cursor: pointer;
+  backdrop-filter: blur(4px);
+  touch-action: manipulation;
+}
+.hud-action-btn .btn-icon { font-size: 20px; line-height: 1.1; }
+.hud-action-btn.atk-btn {
+  width: 70px;
+  height: 70px;
+  background: rgba(185, 28, 28, 0.62);
+  border: 2px solid #fca5a5;
+  color: #fff;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55);
+}
+.hud-action-btn.atk-btn:active { background: rgba(239, 68, 68, 0.9); transform: scale(0.94); }
+
+.hud-action-btn.charge-btn {
+  width: 56px;
+  height: 56px;
+  background: rgba(109, 40, 217, 0.62);
+  border: 2px solid #d8b4fe;
+  color: #f3e8ff;
+}
+.hud-action-btn.charge-btn.cooldown {
+  background: rgba(30, 41, 59, 0.78);
+  border-color: #ef4444;
+  color: #fca5a5;
+}
+.hud-mage-toggle {
+  padding: 3px 8px;
+  border-radius: 99px;
+  font-size: 10px;
+  font-weight: 700;
+  background: rgba(14, 116, 144, 0.75);
+  border: 1px solid #67e8f9;
+  color: #ecfeff;
+  cursor: pointer;
+}
+
+.hud-skills-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 74px);
+  grid-template-rows: repeat(2, 58px);
+  gap: 6px;
+}
+.hud-skill-btn {
+  position: relative;
+  background: rgba(7, 20, 34, 0.64);
+  border: 1.5px solid rgba(56, 189, 248, 0.55);
+  border-radius: 10px;
+  color: #f1f5f9;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  backdrop-filter: blur(4px);
+  touch-action: manipulation;
+}
+.hud-skill-btn.orb-boosted {
+  border-color: #fde047;
+  box-shadow: 0 0 10px rgba(250, 204, 21, 0.45), inset 0 0 8px rgba(192, 132, 252, 0.35);
+}
+.hud-skill-btn:disabled { opacity: 0.42; cursor: not-allowed; }
+.hud-skill-btn .sk-key {
+  position: absolute;
+  top: 2px; left: 5px;
+  font-size: 9px;
+  color: #94a3b8;
+}
+.hud-skill-btn .sk-name { font-size: 11px; line-height: 1.15; text-align: center; }
+.hud-skill-btn .sk-meta { font-size: 9px; color: #7dd3fc; margin-top: 2px; }
+
+/* ===== 右側小直行 (62px 工具列) ===== */
+#hudRightMiniDock {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px 4px;
+  background: rgba(5, 14, 26, 0.92);
+  border: 1px solid #1e3a5f;
+  border-radius: 10px;
+  align-items: center;
+  justify-content: flex-start;
+}
+.dock-btn {
+  position: relative;
+  width: 52px;
+  padding: 8px 2px;
+  border-radius: 8px;
+  background: #071829;
+  border: 1px solid #2a506d;
+  color: #e2e8f0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.dock-btn i { font-style: normal; font-size: 18px; }
+.dock-btn:hover { border-color: #50e0e1; color: #fde047; }
+.dock-btn.danger { margin-top: auto; border-color: rgba(244, 63, 94, 0.5); color: #fda4af; }
+.dock-badge {
+  position: absolute;
+  top: -4px; right: -4px;
+  background: #0284c7;
+  color: #fff;
+  font-style: normal;
+  font-size: 9px;
+  padding: 1px 4px;
+  border-radius: 99px;
+}
+.dock-badge.gold { background: #eab308; color: #000; font-weight: 900; }
+
+/* 浮動腰帶與戰報抽屜 */
+.hud-floating-drawer {
+  position: absolute;
+  top: 54px;
+  right: 10px;
+  width: min(290px, 82vw);
+  max-height: 62dvh;
+  overflow-y: auto;
+  z-index: 30;
+  padding: 10px;
+  border-radius: 10px;
+  background: rgba(5, 13, 24, 0.95);
+  border: 2px solid #50e0e1;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.88);
+  backdrop-filter: blur(8px);
+}
+.hud-drawer-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+  color: #fde047;
+  font-size: 13px;
+}
+
+/* 手機較窄畫面微調按鈕尺寸 */
+@media (max-width: 520px) {
+  .hud-dpad { grid-template-columns: repeat(3, 42px); grid-template-rows: repeat(3, 42px); }
+  .hud-skills-grid { grid-template-columns: repeat(2, 64px); grid-template-rows: repeat(2, 52px); }
+  .hud-action-btn.atk-btn { width: 60px; height: 60px; }
+  .hud-action-btn.charge-btn { width: 48px; height: 48px; }
+}
