@@ -1,4 +1,4 @@
-// src/dungeonLogic.js — 完整版（已整合 ATB 即時行動條、3格能量珠、BOSS 15秒反擊破盾、大迷宮與樓層掉寶鎖）
+// src/dungeonLogic.js — 完整強化版（ATB 即時行動條 ＋ 三重受擊打擊感 ＋ 側向拋物線高對比扣血數字）
 import {
   VIEWPORT_CONFIG, DROP_RATES, RARITY_TIERS, BASE_EQUIP_MATERIALS, SPECIAL_PREFIXES,
   CHEST_TIERS, BOSSES, SKILLS, ITEMS, EQUIP_ICON, getMobsForFloor
@@ -14,10 +14,12 @@ import {
   triggerChargeOrbQuiz, performAtbAction
 } from './atbBattle.js';
 import {
-  initDungeonHud, refreshDungeonHudStatic, updateDungeonHudFrame, flashAtbNotReady
+  initDungeonHud, refreshDungeonHudStatic, updateDungeonHudFrame,
+  flashAtbNotReady, triggerPlayerHitFeedback
 } from './dungeonHud.js';
 
 let hooks = null;
+let hurtSideToggle = 1; // 讓玩家扣血數字左右交替彈出，絕不重疊或遮頭頂
 
 export function initDungeonLogic(cb) {
   hooks = cb;
@@ -25,7 +27,6 @@ export function initDungeonLogic(cb) {
     hooks.state.atbMode = true;
   }
 
-  // 自動掛載 iPad / 摺機專用 HUD 與 ATB 引擎（免改 app.js）
   initDungeonHud({
     get state() { return hooks?.state; },
     stats,
@@ -87,7 +88,6 @@ export function equipSummary(item, tx = (z) => z) {
   return `${item.name}${enhTag} (${parts.join(' / ')})`;
 }
 
-// ==================== 角色戰鬥屬性與「綜合戰力 CP」計算 ====================
 export function stats(stateOverride) {
   const stState = stateOverride || hooks?.state;
   if (!stState?.player?.rpg) {
@@ -163,7 +163,6 @@ export function nextExp(level) {
   return Math.floor(40 * Math.pow(level, 1.55) + 30 * level);
 }
 
-// 依據樓層決定掉落初級／中級／高級紅藍水
 function rollPotionTypeForFloor(floor) {
   const isHp = Math.random() < 0.62;
   if (floor >= 51) {
@@ -177,7 +176,6 @@ function rollPotionTypeForFloor(floor) {
   return isHp ? 'hp' : 'mp';
 }
 
-// ==================== 裝備生成（五階顏色 ＋ 樓層品質硬鎖 ＋ ≤5% 特別字頭） ====================
 export function generateEquipment(floor, source = 'mob') {
   const luk = hooks?.state?.player?.rpg?.baseStats?.luk || 10;
   const rarity = rollBalancedRarity(floor, source, luk);
@@ -247,6 +245,7 @@ export function generateEquipment(floor, source = 'mob') {
   };
 }
 
+// ==================== 拋物線側向跳字（避開角色頭頂與怪物名牌） ====================
 export function floatText(x, y, text, kind = 'damage', customColor = null) {
   const d = hooks?.state?.dungeon;
   const c = document.getElementById('dungeonCanvas');
@@ -254,19 +253,59 @@ export function floatText(x, y, text, kind = 'damage', customColor = null) {
   const view = d.zoomOut ? VIEWPORT_CONFIG.wideView : VIEWPORT_CONFIG.normalView;
   const half = (view - 1) / 2;
   const rect = c.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+
+  const isOnPlayer = (x === d.player.x && y === d.player.y);
+  const isBossUltHit = isOnPlayer && String(text).includes('💥 -');
+
+  // BOSS 大招破盾失敗時亦自動觸發重型受擊紅霧震屏與火花
+  if (isBossUltHit) {
+    triggerPlayerHitFeedback(true, false);
+    spawnDeathBurstFx(d.player.x, d.player.y, '#ff1e42', true);
+  }
+
+  let finalKind = kind;
+  let finalText = text;
+  if (isBossUltHit) {
+    finalKind = 'player-hurt';
+  }
+
   const el = document.createElement('div');
-  el.className = `float-number ${kind}`;
-  el.textContent = text;
-  if (customColor) {
+  el.className = `float-number ${finalKind}`;
+  el.textContent = finalText;
+
+  if (customColor && finalKind !== 'player-hurt') {
     el.style.color = customColor;
     el.style.textShadow = '0 2px 6px rgba(0,0,0,0.95), 0 0 8px rgba(0,0,0,0.8)';
   }
+
+  const tileW = rect.width / view;
+  const tileH = rect.height / view;
   const vx = x - (d.player.x - half);
   const vy = y - (d.player.y - half);
-  el.style.left = `${rect.left + (vx + 0.5) * (rect.width / view)}px`;
-  el.style.top = `${rect.top + (vy + 0.28) * (rect.height / view)}px`;
+
+  if (finalKind === 'player-hurt' || finalKind === 'shield-hit') {
+    // 玩家扣血：向角色左右兩肩外側拋物線彈出，絕不壓在頭頂正上方！
+    hurtSideToggle *= -1;
+    const startOffsetX = hurtSideToggle * Math.max(20, tileW * 0.42);
+    const arcX = hurtSideToggle * (32 + rand(20));
+    const arcY = -(36 + rand(18));
+    el.style.left = `${rect.left + (vx + 0.5) * tileW + startOffsetX}px`;
+    el.style.top = `${rect.top + (vy + 0.48) * tileH}px`;
+    el.style.setProperty('--arc-x', `${arcX}px`);
+    el.style.setProperty('--arc-y', `${arcY}px`);
+  } else {
+    // 怪物扣血 / 拾取提示：帶隨機微幅左右扇形散開，避開怪物頭頂名牌
+    const spreadX = (Math.random() - 0.5) * 44;
+    const arcY = -(48 + rand(20));
+    el.style.left = `${rect.left + (vx + 0.5) * tileW}px`;
+    el.style.top = `${rect.top + (vy + 0.22) * tileH}px`;
+    el.style.setProperty('--arc-x', `${Math.round(spreadX)}px`);
+    el.style.setProperty('--arc-y', `${arcY}px`);
+  }
+
   document.body.appendChild(el);
-  setTimeout(() => el.remove(), 980);
+  setTimeout(() => el.remove(), 960);
 }
 
 export function flashStage(kind = 'hit') {
@@ -304,7 +343,6 @@ export function hasLineOfSight(grid, x0, y0, x1, y1) {
   }
 }
 
-// ==================== 迷宮生成（擴大版地圖 ＋ 稀少化樓層鎖寶箱） ====================
 export function createDungeon(floor) {
   const { state } = hooks;
   const isBrandNewRun = !state.dungeon;
@@ -456,7 +494,6 @@ export function createDungeon(floor) {
   resetAtbForNewFloor(isBrandNewRun);
 }
 
-// ==================== 地面掉落散開與寶箱開啟（15% 硬核掉金） ====================
 function findNearbyDropTiles(originX, originY, count) {
   const d = hooks.state.dungeon;
   const offsets = [
@@ -551,7 +588,6 @@ export function openChest(chest) {
   renderDungeon();
 }
 
-// ==================== 踏上拾取（每種藥水獨立上限 5 支 ＋ 傳說／字頭裝全服廣播） ====================
 export function pickupGroundDropsAt(x, y) {
   const { state, tx, log, showToast, renderBelt, broadcastEvent } = hooks;
   const d = state.dungeon;
@@ -625,7 +661,6 @@ export function pickupGroundDropsAt(x, y) {
   d.groundDrops = remaining;
 }
 
-// ==================== 升級、冷卻與戰鬥結算（含首殺 BOSS 與等級里程碑廣播） ====================
 export function levelUp() {
   const { state, tx, log, broadcastEvent } = hooks;
   const p = state.player.rpg;
@@ -664,7 +699,6 @@ export function dealDamage(enemy, rawDmg, label) {
   const d = state.dungeon;
   const p = state.player.rpg;
 
-  // BOSS 破盾暈眩期間受傷 +25%
   let dmg = rawDmg;
   if (enemy.isBoss && d.bossStunUntil && performance.now() < d.bossStunUntil) {
     dmg = Math.round(dmg * 1.25);
@@ -672,7 +706,7 @@ export function dealDamage(enemy, rawDmg, label) {
 
   enemy.hp -= dmg;
   const isCrit = label.includes('爆擊') || label.includes('破盾');
-  floatText(enemy.x, enemy.y, `${isCrit ? 'CRIT ' : ''}-${dmg}`, isCrit ? 'crit' : 'damage');
+  floatText(enemy.x, enemy.y, `${isCrit ? '💥 ' : ''}-${dmg}`, isCrit ? 'crit' : 'damage');
   flashStage(isCrit ? 'crit' : 'hit');
   log(tx(`${label} 對 Lv.${enemy.level || d.floor} ${enemy.name || enemy.nameZh} 造成 ${dmg} 傷害！`, `${label} dealt ${dmg} to Lv.${enemy.level || d.floor} ${enemy.nameEn || enemy.name}!`), 'good');
 
@@ -798,7 +832,6 @@ export function attackEnemy(enemy, isBoss, mageStyle = 'magic') {
     renderDungeon();
   };
 
-  // ATB 模式下取消普攻/爆擊彈窗，直接順暢結算爆擊！
   if (state.atbMode) {
     execHit(isCrit ? 1.55 : 1.0, isCrit ? '⚡爆擊' : '');
   } else if (isBoss || isCrit) {
@@ -878,7 +911,6 @@ export function useSkill(skillId) {
     if (cd > 0) { showToast(tx('技能冷卻中', 'Skill on cooldown'), 'bad'); return; }
     if ((state.player.rpg.mp ?? 0) < skill[4]) { showToast(tx('MP 不足！', 'Not enough MP!'), 'bad'); return; }
 
-    // 先檢查射程內是否有目標（避免無怪時白白消耗能量珠或 MP）
     if (skill[5] !== 0) {
       const range = job === 'WARRIOR' ? (skillId === 'w_7' ? 3 : 2) : (job === 'MAGE' ? 3 : 4);
       const preTargets = state.dungeon.enemies.filter((e) => Math.abs(e.x - state.dungeon.player.x) <= range && Math.abs(e.y - state.dungeon.player.y) <= range);
@@ -938,6 +970,7 @@ export function useSkill(skillId) {
   });
 }
 
+// ==================== 怪物行動與強化玩家受擊打擊感 ====================
 export function enemyTurn(fromAtbTick = false) {
   if (hooks?.state?.atbMode && !fromAtbTick) return;
   const { state, tx, log, settleRun } = hooks;
@@ -952,18 +985,31 @@ export function enemyTurn(fromAtbTick = false) {
     const dist = Math.abs(e.x - d.player.x) + Math.abs(e.y - d.player.y);
     if (dist <= 1) {
       if (Math.random() < st.dodge) {
-        floatText(d.player.x, d.player.y, 'MISS', 'heal');
+        floatText(d.player.x, d.player.y, '💨 MISS', 'heal', '#67e8f9');
         continue;
       }
       const wMit = p.job === 'WARRIOR' && p.talents?.A2 ? (1 - p.talents.A2 * 0.08) : 1;
-      let dmg = Math.max(3, Math.floor(((e.power || 14) + rand(6) - st.phyDef * 0.25) * wMit));
+      let rawDmg = Math.max(3, Math.floor(((e.power || 14) + rand(6) - st.phyDef * 0.25) * wMit));
+      let dmg = rawDmg;
+      let absorbed = 0;
+
       if (p.shield > 0) {
-        const absorbed = Math.min(p.shield, dmg);
+        absorbed = Math.min(p.shield, dmg);
         p.shield -= absorbed;
         dmg -= absorbed;
       }
       p.hp = (p.hp ?? st.maxHp) - dmg;
-      if (dmg > 0) floatText(d.player.x, d.player.y, `-${dmg}`, 'damage');
+
+      // 觸發強烈受擊回饋：邊緣血霧、鏡頭震動、火花爆裂與側向高對比扣血膠囊！
+      if (dmg > 0) {
+        const isHeavy = dmg >= st.maxHp * 0.16 || !!e.isBoss || !!e.isElite;
+        triggerPlayerHitFeedback(isHeavy, false);
+        spawnDeathBurstFx(d.player.x, d.player.y, '#ff2e55', false);
+        floatText(d.player.x, d.player.y, `💔 -${dmg}`, 'player-hurt');
+      } else if (absorbed > 0) {
+        triggerPlayerHitFeedback(false, true);
+        floatText(d.player.x, d.player.y, `🛡️ -${absorbed}`, 'shield-hit');
+      }
     } else if (dist <= 8) {
       const dx = Math.sign(d.player.x - e.x), dy = Math.sign(d.player.y - e.y);
       const cand = Math.abs(d.player.x - e.x) >= Math.abs(d.player.y - e.y)
