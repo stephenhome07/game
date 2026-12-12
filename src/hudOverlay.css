@@ -1,53 +1,223 @@
-/* src/hudOverlay.css — iPad / 摺機 / 手機全畫面零捲軸迷宮 HUD 與半透明 Gamepad */
+/* src/hudOverlay.css — 修正完整版：iPad/摺機全畫面 HUD ＋ 受擊紅霧震屏 ＋ 側向拋物線高對比扣血字 */
 
-body.in-dungeon-mode {
+html body.in-dungeon-mode {
   overflow: hidden !important;
 }
-body.in-dungeon-mode .topbar,
-body.in-dungeon-mode .player-strip,
-body.in-dungeon-mode #dungeonView > .section-heading,
-body.in-dungeon-mode #dungeonView .side-panel,
-body.in-dungeon-mode #dungeonView .touch-controls,
-body.in-dungeon-mode #dungeonView #skillBar {
+
+html body.in-dungeon-mode .app-shell {
+  padding: 6px 8px !important;
+  height: 100dvh !important;
+  max-height: 100dvh !important;
+  overflow: hidden !important;
+}
+
+html body.in-dungeon-mode .topbar,
+html body.in-dungeon-mode .player-strip,
+html body.in-dungeon-mode footer,
+html body.in-dungeon-mode #dungeonView .game-panel > .section-heading,
+html body.in-dungeon-mode #dungeonView > .side-panel,
+html body.in-dungeon-mode #dungeonView .touch-controls {
   display: none !important;
 }
 
-body.in-dungeon-mode main,
-body.in-dungeon-mode #dungeonView {
-  padding: 4px !important;
+html body.in-dungeon-mode main,
+html body.in-dungeon-mode #gameScreen {
+  flex: 1 1 auto !important;
+  height: 100% !important;
+  min-height: 0 !important;
   margin: 0 !important;
-  height: 100dvh !important;
-  max-height: 100dvh !important;
-  box-sizing: border-box !important;
+  padding: 0 !important;
 }
 
-body.in-dungeon-mode #dungeonView .dungeon-layout {
+/* 關鍵修正：#dungeonView 本身就是 .dungeon-layout */
+html body.in-dungeon-mode #dungeonView.dungeon-layout:not(.hidden) {
   display: grid !important;
-  grid-template-columns: minmax(0, 1fr) 62px !important;
+  grid-template-columns: minmax(0, 1fr) 64px !important;
   gap: 6px !important;
-  height: calc(100dvh - 10px) !important;
+  width: 100% !important;
+  height: calc(100dvh - 12px) !important;
+  max-height: calc(100dvh - 12px) !important;
+  margin: 0 !important;
+  padding: 0 !important;
   align-items: stretch !important;
 }
 
-body.in-dungeon-mode #dungeonView .dungeon-stage {
+html body.in-dungeon-mode #dungeonView > .game-panel {
+  display: flex !important;
+  flex-direction: column !important;
+  width: 100% !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  overflow: hidden !important;
+}
+
+html body.in-dungeon-mode #dungeonView .dungeon-stage {
   position: relative !important;
+  flex: 1 1 auto !important;
+  width: 100% !important;
+  height: 100% !important;
+  min-height: 0 !important;
   display: flex !important;
   align-items: center !important;
   justify-content: center !important;
-  height: 100% !important;
-  overflow: hidden !important;
-  background: #030912;
-  border-radius: 10px;
+  background: #030912 !important;
+  border: 2px solid #2a506d !important;
+  border-radius: 10px !important;
   padding: 4px !important;
+  overflow: hidden !important;
 }
 
-body.in-dungeon-mode #dungeonView canvas#dungeonCanvas {
-  width: auto !important;
+html body.in-dungeon-mode #dungeonView .dungeon-stage canvas#dungeonCanvas {
+  width: min(100%, calc(100dvh - 24px)) !important;
   height: auto !important;
   max-width: 100% !important;
-  max-height: 100% !important;
-  aspect-ratio: 1 / 1;
-  object-fit: contain;
+  max-height: calc(100dvh - 24px) !important;
+  aspect-ratio: 1 / 1 !important;
+  object-fit: contain !important;
+  display: block !important;
+  margin: auto !important;
+}
+
+/* 確保右上角浮動 Mini Map 按鈕與展開窗永遠清晰置頂 */
+html body.in-dungeon-mode #floatingMiniMapBtn {
+  position: absolute !important;
+  top: 12px !important;
+  right: 12px !important;
+  z-index: 29 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 4px !important;
+}
+html body.in-dungeon-mode #floatingMiniMapPopover {
+  position: absolute !important;
+  top: 48px !important;
+  right: 12px !important;
+  z-index: 30 !important;
+}
+
+/* ===== 受擊全屏邊緣紅光血霧 ＋ 鏡頭物理震動 ===== */
+#hudDamageVignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 22;
+  opacity: 0;
+  border-radius: 8px;
+}
+#hudDamageVignette.active-blood {
+  animation: bloodFlash 0.36s ease-out forwards;
+}
+#hudDamageVignette.active-heavy {
+  animation: bloodHeavyFlash 0.55s ease-out forwards;
+}
+#hudDamageVignette.active-shield {
+  animation: shieldFlash 0.34s ease-out forwards;
+}
+
+@keyframes bloodFlash {
+  0% { opacity: 1; box-shadow: inset 0 0 68px 22px rgba(255, 24, 68, 0.82); background: rgba(255, 20, 60, 0.14); }
+  100% { opacity: 0; box-shadow: inset 0 0 20px 0 rgba(255, 24, 68, 0); background: transparent; }
+}
+@keyframes bloodHeavyFlash {
+  0% { opacity: 1; box-shadow: inset 0 0 95px 36px rgba(255, 10, 50, 0.95); background: rgba(255, 15, 50, 0.26); }
+  40% { opacity: 0.85; }
+  100% { opacity: 0; box-shadow: inset 0 0 30px 0 rgba(255, 10, 50, 0); background: transparent; }
+}
+@keyframes shieldFlash {
+  0% { opacity: 1; box-shadow: inset 0 0 60px 18px rgba(56, 189, 248, 0.8); background: rgba(56, 189, 248, 0.12); }
+  100% { opacity: 0; box-shadow: inset 0 0 15px 0 rgba(56, 189, 248, 0); }
+}
+
+.dungeon-stage.player-hurt-shake {
+  animation: stageHurtShake 0.22s cubic-bezier(.36,.07,.19,.97) both;
+}
+.dungeon-stage.player-heavy-shake {
+  animation: stageHeavyShake 0.36s cubic-bezier(.36,.07,.19,.97) both;
+}
+@keyframes stageHurtShake {
+  0%, 100% { transform: translate(0, 0); }
+  20% { transform: translate(-6px, 3px); }
+  45% { transform: translate(6px, -4px); }
+  70% { transform: translate(-4px, 2px); }
+}
+@keyframes stageHeavyShake {
+  0%, 100% { transform: translate(0, 0); }
+  15% { transform: translate(-11px, 6px) rotate(-0.6deg); }
+  35% { transform: translate(11px, -6px) rotate(0.6deg); }
+  55% { transform: translate(-8px, -4px); }
+  80% { transform: translate(6px, 4px); }
+}
+
+/* ===== 拋物線側向彈出高對比傷害數字（避開角色與怪物頭頂正上方！） ===== */
+.float-number {
+  --arc-x: 0px;
+  --arc-y: -58px;
+  position: fixed !important;
+  z-index: 95 !important;
+  pointer-events: none !important;
+  white-space: nowrap !important;
+  font-family: 'Press Start 2P', 'Noto Sans TC', sans-serif !important;
+  font-weight: 900 !important;
+  animation: floatArcPop 0.92s cubic-bezier(0.22, 1, 0.36, 1) forwards !important;
+}
+
+/* 玩家受擊扣血：鮮紅黑底膠囊 ＋ 左右斜拋，超醒目！ */
+.float-number.player-hurt {
+  font-size: 20px !important;
+  color: #fff1f2 !important;
+  background: rgba(136, 19, 55, 0.92) !important;
+  border: 2px solid #fb7185 !important;
+  padding: 3px 9px !important;
+  border-radius: 999px !important;
+  text-shadow: 0 2px 4px #000, 0 0 10px #ff1e42 !important;
+  box-shadow: 0 4px 14px rgba(255, 20, 60, 0.65), 2px 2px 0 #000 !important;
+}
+
+/* 護盾吸收傷害 */
+.float-number.shield-hit {
+  font-size: 16px !important;
+  color: #e0f2fe !important;
+  background: rgba(12, 74, 110, 0.9) !important;
+  border: 1.5px solid #38bdf8 !important;
+  padding: 2px 8px !important;
+  border-radius: 999px !important;
+  text-shadow: 0 1px 3px #000 !important;
+}
+
+/* 怪物受擊與爆擊：加強黑邊立體描邊 */
+.float-number.damage {
+  font-size: 18px !important;
+  color: #fef08a !important;
+  text-shadow: -2px -2px 0 #090d16, 2px -2px 0 #090d16, -2px 2px 0 #090d16, 2px 2px 0 #090d16, 0 3px 8px rgba(0,0,0,0.9) !important;
+}
+.float-number.crit {
+  font-size: 25px !important;
+  color: #fde047 !important;
+  text-shadow: -2px -2px 0 #7f1d1d, 2px -2px 0 #7f1d1d, -2px 2px 0 #7f1d1d, 2px 2px 0 #7f1d1d, 0 0 14px #f43f5e !important;
+}
+
+@keyframes floatArcPop {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.55);
+  }
+  18% {
+    opacity: 1;
+    transform: translate(calc(-50% + var(--arc-x) * 0.55), calc(-50% + var(--arc-y) * 0.72)) scale(1.25);
+  }
+  42% {
+    opacity: 1;
+    transform: translate(calc(-50% + var(--arc-x) * 0.88), calc(-50% + var(--arc-y))) scale(1.0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(calc(-50% + var(--arc-x)), calc(-50% + var(--arc-y) + 16px)) scale(0.92);
+  }
 }
 
 /* ===== 左上角：收合式 HP/MP/能量珠 狀態膠囊 ===== */
@@ -56,7 +226,7 @@ body.in-dungeon-mode #dungeonView canvas#dungeonCanvas {
   top: 12px;
   left: 12px;
   z-index: 28;
-  max-width: min(72vw, 360px);
+  max-width: min(68vw, 370px);
 }
 .hud-glass-pill {
   display: inline-flex;
@@ -64,25 +234,30 @@ body.in-dungeon-mode #dungeonView canvas#dungeonCanvas {
   gap: 7px;
   padding: 6px 11px;
   border-radius: 999px;
-  background: rgba(5, 14, 26, 0.84);
-  border: 1.5px solid rgba(80, 224, 225, 0.75);
+  background: rgba(5, 14, 26, 0.86);
+  border: 1.5px solid rgba(80, 224, 225, 0.8);
   color: #f1f5f9;
   font-size: 12px;
   font-weight: 700;
   cursor: pointer;
   backdrop-filter: blur(6px);
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.65);
+  transition: border-color 0.15s, transform 0.15s;
 }
-.hud-pill-lv { color: #fde047; }
-.hud-pill-orbs { color: #d8b4fe; font-weight: 800; letter-spacing: 1px; }
+.hud-glass-pill.pill-hurt-flash {
+  border-color: #ff2e55 !important;
+  box-shadow: 0 0 16px rgba(255, 46, 85, 0.85) !important;
+}
+.hud-pill-lv { color: #fde047; white-space: nowrap; }
+.hud-pill-orbs { color: #d8b4fe; font-weight: 800; letter-spacing: 1px; white-space: nowrap; }
 .hud-mini-bar {
   position: relative;
   width: 46px;
   height: 13px;
-  background: rgba(15, 23, 42, 0.9);
+  background: rgba(15, 23, 42, 0.92);
   border-radius: 99px;
   overflow: hidden;
-  border: 1px solid rgba(148, 163, 184, 0.35);
+  border: 1px solid rgba(148, 163, 184, 0.4);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -93,7 +268,7 @@ body.in-dungeon-mode #dungeonView canvas#dungeonCanvas {
   width: 100%;
   transition: width 0.2s ease;
 }
-.hud-mini-bar.hp i { background: linear-gradient(90deg, #ef4444, #f87171); }
+.hud-mini-bar.hp i { background: linear-gradient(90deg, #dc2626, #fb7185); }
 .hud-mini-bar.mp i { background: linear-gradient(90deg, #0284c7, #38bdf8); }
 .hud-mini-bar em {
   position: relative;
@@ -108,7 +283,7 @@ body.in-dungeon-mode #dungeonView canvas#dungeonCanvas {
   margin-top: 6px;
   padding: 10px 12px;
   border-radius: 10px;
-  background: rgba(5, 13, 24, 0.94);
+  background: rgba(5, 13, 24, 0.95);
   border: 1.5px solid #50e0e1;
   backdrop-filter: blur(8px);
   box-shadow: 0 10px 26px rgba(0, 0, 0, 0.85);
@@ -126,7 +301,7 @@ body.in-dungeon-mode #dungeonView canvas#dungeonCanvas {
   left: 10px;
   right: 10px;
   bottom: 10px;
-  z-index: 24;
+  z-index: 26;
   pointer-events: none;
   display: flex;
   flex-direction: column;
@@ -143,25 +318,25 @@ body.in-dungeon-mode #dungeonView canvas#dungeonCanvas {
   backdrop-filter: blur(4px);
 }
 .hud-boss-status.stun {
-  background: rgba(250, 204, 21, 0.22);
+  background: rgba(250, 204, 21, 0.25);
   border: 1.5px solid #fde047;
   color: #fef08a;
 }
 .hud-boss-status.danger {
-  background: rgba(225, 29, 72, 0.32);
+  background: rgba(225, 29, 72, 0.38);
   border: 1.5px solid #fb7185;
   color: #ffe4e6;
-  animation: pulseWarn 0.6s infinite alternate;
+  animation: pulseWarn 0.55s infinite alternate;
 }
-@keyframes pulseWarn { from { transform: scale(0.98); } to { transform: scale(1.03); } }
+@keyframes pulseWarn { from { transform: scale(0.98); } to { transform: scale(1.04); } }
 
 .hud-atb-center {
   align-self: center;
   width: min(320px, 66vw);
-  background: rgba(4, 12, 22, 0.68);
+  background: rgba(4, 12, 22, 0.72);
   padding: 4px 10px 6px;
   border-radius: 8px;
-  border: 1px solid rgba(80, 224, 225, 0.4);
+  border: 1px solid rgba(80, 224, 225, 0.45);
   backdrop-filter: blur(4px);
 }
 .hud-atb-header {
@@ -203,7 +378,7 @@ body.in-dungeon-mode #dungeonView canvas#dungeonCanvas {
   width: 100%;
 }
 
-/* 左下十字 D-Pad */
+/* 左下十字鍵 */
 .hud-dpad {
   pointer-events: auto;
   display: grid;
@@ -214,8 +389,8 @@ body.in-dungeon-mode #dungeonView canvas#dungeonCanvas {
   user-select: none;
 }
 .dpad-btn {
-  background: rgba(8, 22, 38, 0.56);
-  border: 1.5px solid rgba(80, 224, 225, 0.55);
+  background: rgba(8, 22, 38, 0.58);
+  border: 1.5px solid rgba(80, 224, 225, 0.6);
   color: #e0f2fe;
   border-radius: 10px;
   font-size: 18px;
@@ -224,14 +399,14 @@ body.in-dungeon-mode #dungeonView canvas#dungeonCanvas {
   backdrop-filter: blur(4px);
   touch-action: manipulation;
 }
-.dpad-btn:active { background: rgba(80, 224, 225, 0.42); transform: scale(0.94); }
+.dpad-btn:active { background: rgba(80, 224, 225, 0.45); transform: scale(0.93); }
 .dpad-btn.up { grid-column: 2; grid-row: 1; }
 .dpad-btn.left { grid-column: 1; grid-row: 2; }
 .dpad-btn.center { grid-column: 2; grid-row: 2; font-size: 14px; color: #fde047; }
 .dpad-btn.right { grid-column: 3; grid-row: 2; }
 .dpad-btn.down { grid-column: 2; grid-row: 3; }
 
-/* 右下 Gamepad 動作與 4 技能區 */
+/* 右下普攻 + 充能 + 4技能 */
 .hud-right-cluster {
   pointer-events: auto;
   display: flex;
@@ -263,22 +438,22 @@ body.in-dungeon-mode #dungeonView canvas#dungeonCanvas {
 .hud-action-btn.atk-btn {
   width: 70px;
   height: 70px;
-  background: rgba(185, 28, 28, 0.62);
+  background: rgba(185, 28, 28, 0.65);
   border: 2px solid #fca5a5;
   color: #fff;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.6);
 }
-.hud-action-btn.atk-btn:active { background: rgba(239, 68, 68, 0.9); transform: scale(0.94); }
+.hud-action-btn.atk-btn:active { background: rgba(239, 68, 68, 0.92); transform: scale(0.93); }
 
 .hud-action-btn.charge-btn {
   width: 56px;
   height: 56px;
-  background: rgba(109, 40, 217, 0.62);
+  background: rgba(109, 40, 217, 0.65);
   border: 2px solid #d8b4fe;
   color: #f3e8ff;
 }
 .hud-action-btn.charge-btn.cooldown {
-  background: rgba(30, 41, 59, 0.78);
+  background: rgba(30, 41, 59, 0.84);
   border-color: #ef4444;
   color: #fca5a5;
 }
@@ -287,7 +462,7 @@ body.in-dungeon-mode #dungeonView canvas#dungeonCanvas {
   border-radius: 99px;
   font-size: 10px;
   font-weight: 700;
-  background: rgba(14, 116, 144, 0.75);
+  background: rgba(14, 116, 144, 0.8);
   border: 1px solid #67e8f9;
   color: #ecfeff;
   cursor: pointer;
@@ -301,8 +476,8 @@ body.in-dungeon-mode #dungeonView canvas#dungeonCanvas {
 }
 .hud-skill-btn {
   position: relative;
-  background: rgba(7, 20, 34, 0.64);
-  border: 1.5px solid rgba(56, 189, 248, 0.55);
+  background: rgba(7, 20, 34, 0.68);
+  border: 1.5px solid rgba(56, 189, 248, 0.6);
   border-radius: 10px;
   color: #f1f5f9;
   padding: 4px;
@@ -319,31 +494,27 @@ body.in-dungeon-mode #dungeonView canvas#dungeonCanvas {
   box-shadow: 0 0 10px rgba(250, 204, 21, 0.45), inset 0 0 8px rgba(192, 132, 252, 0.35);
 }
 .hud-skill-btn:disabled { opacity: 0.42; cursor: not-allowed; }
-.hud-skill-btn .sk-key {
-  position: absolute;
-  top: 2px; left: 5px;
-  font-size: 9px;
-  color: #94a3b8;
-}
+.hud-skill-btn .sk-key { position: absolute; top: 2px; left: 5px; font-size: 9px; color: #94a3b8; }
 .hud-skill-btn .sk-name { font-size: 11px; line-height: 1.15; text-align: center; }
 .hud-skill-btn .sk-meta { font-size: 9px; color: #7dd3fc; margin-top: 2px; }
 
-/* ===== 右側小直行 (62px 工具列) ===== */
+/* ===== 右側小直行 (64px 工具列) ===== */
 #hudRightMiniDock {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 7px;
   padding: 6px 4px;
-  background: rgba(5, 14, 26, 0.92);
-  border: 1px solid #1e3a5f;
+  background: rgba(5, 14, 26, 0.94);
+  border: 1.5px solid #2a506d;
   border-radius: 10px;
   align-items: center;
   justify-content: flex-start;
+  z-index: 27;
 }
 .dock-btn {
   position: relative;
   width: 52px;
-  padding: 8px 2px;
+  padding: 7px 2px;
   border-radius: 8px;
   background: #071829;
   border: 1px solid #2a506d;
@@ -352,13 +523,13 @@ body.in-dungeon-mode #dungeonView canvas#dungeonCanvas {
   flex-direction: column;
   align-items: center;
   gap: 2px;
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 700;
   cursor: pointer;
 }
-.dock-btn i { font-style: normal; font-size: 18px; }
+.dock-btn i { font-style: normal; font-size: 17px; }
 .dock-btn:hover { border-color: #50e0e1; color: #fde047; }
-.dock-btn.danger { margin-top: auto; border-color: rgba(244, 63, 94, 0.5); color: #fda4af; }
+.dock-btn.danger { margin-top: auto; border-color: rgba(244, 63, 94, 0.55); color: #fda4af; }
 .dock-badge {
   position: absolute;
   top: -4px; right: -4px;
@@ -374,17 +545,17 @@ body.in-dungeon-mode #dungeonView canvas#dungeonCanvas {
 /* 浮動腰帶與戰報抽屜 */
 .hud-floating-drawer {
   position: absolute;
-  top: 54px;
+  top: 52px;
   right: 10px;
-  width: min(290px, 82vw);
-  max-height: 62dvh;
+  width: min(295px, 84vw);
+  max-height: 64dvh;
   overflow-y: auto;
-  z-index: 30;
+  z-index: 31;
   padding: 10px;
   border-radius: 10px;
-  background: rgba(5, 13, 24, 0.95);
+  background: rgba(5, 13, 24, 0.96);
   border: 2px solid #50e0e1;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.88);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.9);
   backdrop-filter: blur(8px);
 }
 .hud-drawer-head {
@@ -395,8 +566,11 @@ body.in-dungeon-mode #dungeonView canvas#dungeonCanvas {
   color: #fde047;
   font-size: 13px;
 }
+#hudLogHost #battleLog {
+  height: 190px !important;
+  margin-top: 0 !important;
+}
 
-/* 手機較窄畫面微調按鈕尺寸 */
 @media (max-width: 520px) {
   .hud-dpad { grid-template-columns: repeat(3, 42px); grid-template-rows: repeat(3, 42px); }
   .hud-skills-grid { grid-template-columns: repeat(2, 64px); grid-template-rows: repeat(2, 52px); }
