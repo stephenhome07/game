@@ -1,8 +1,13 @@
-/* src/hudOverlay.css — Step 1B 完整版：visualViewport 防瀏覽器遮擋 ＋ 右欄一鍵收合 ＋ iPad置中常駐戰報 ＋ 長直版四段無遮擋掌機佈局 */
+/* src/hudOverlay.css — Step 1C 穩定強化版：
+   1. 修復長直版右上選單裁切
+   2. 摺機/iPad 底部系統列安全避障（含一鍵抬高模式）
+   3. 根治 WARNING 後 GPU 圖層消失、ATB 閃爍與行路卡頓
+   4. 三階充能強化光效（翠綠 1.25x / 紫電 1.50x / 金紅 MAX 1.85x）＋ 能量飛行粒子 */
 
 :root {
   --vvh: 100dvh;
   --vv-top: 0px;
+  --hud-bottom-lift: 0px;
 }
 
 html body.in-dungeon-mode {
@@ -10,7 +15,11 @@ html body.in-dungeon-mode {
   overscroll-behavior: none !important;
 }
 
-/* 鎖定於真實 visualViewport 可視範圍內，徹底根治 iPad / 手機 Chrome 網址列擋住頂部血條 */
+html body.in-dungeon-mode.hud-lift-bottom {
+  --hud-bottom-lift: 32px;
+}
+
+/* 鎖定真實可視範圍，底部與四角預留充足系統列避障空間 */
 html body.in-dungeon-mode .app-shell {
   position: fixed !important;
   top: var(--vv-top, 0px) !important;
@@ -20,9 +29,9 @@ html body.in-dungeon-mode .app-shell {
   height: var(--vvh, 100dvh) !important;
   max-height: var(--vvh, 100dvh) !important;
   padding-top: max(6px, env(safe-area-inset-top, 0px)) !important;
-  padding-bottom: max(6px, env(safe-area-inset-bottom, 0px)) !important;
-  padding-left: max(6px, env(safe-area-inset-left, 0px)) !important;
-  padding-right: max(6px, env(safe-area-inset-right, 0px)) !important;
+  padding-bottom: calc(max(10px, env(safe-area-inset-bottom, 0px)) + var(--hud-bottom-lift, 0px)) !important;
+  padding-left: max(8px, env(safe-area-inset-left, 0px)) !important;
+  padding-right: max(8px, env(safe-area-inset-right, 0px)) !important;
   margin: 0 !important;
   box-sizing: border-box !important;
   overflow: hidden !important;
@@ -41,44 +50,31 @@ html body.in-dungeon-mode #dungeonView .touch-controls {
 }
 
 html body.in-dungeon-mode main,
-html body.in-dungeon-mode #gameScreen {
+html body.in-dungeon-mode #gameScreen,
+html body.in-dungeon-mode #dungeonView.dungeon-layout:not(.hidden),
+html body.in-dungeon-mode #dungeonView > .game-panel {
   flex: 1 1 auto !important;
-  width: 100% !important;
-  height: 100% !important;
-  min-height: 0 !important;
-  margin: 0 !important;
-  padding: 0 !important;
-  display: flex !important;
-  flex-direction: column !important;
-}
-
-/* 移除舊版右側常駐 64px 欄寬，100% 釋放畫面闊度 */
-html body.in-dungeon-mode #dungeonView.dungeon-layout:not(.hidden) {
-  display: flex !important;
-  flex-direction: column !important;
   width: 100% !important;
   height: 100% !important;
   max-height: 100% !important;
-  margin: 0 !important;
-  padding: 0 !important;
-}
-
-html body.in-dungeon-mode #dungeonView > .game-panel {
-  display: flex !important;
-  flex-direction: column !important;
-  flex: 1 1 auto !important;
-  width: 100% !important;
-  height: 100% !important;
   min-height: 0 !important;
-  padding: 0 !important;
   margin: 0 !important;
+  padding: 0 !important;
   border: none !important;
   background: transparent !important;
   box-shadow: none !important;
+  display: flex !important;
+  flex-direction: column !important;
   overflow: hidden !important;
 }
 
-html body.in-dungeon-mode #dungeonView .dungeon-stage {
+/* 關鍵修復：嚴禁對 .dungeon-stage 施加 transform 或 filter，防止子層按鈕與 ATB GPU 圖層崩潰消失 */
+html body.in-dungeon-mode #dungeonView .dungeon-stage,
+html body.in-dungeon-mode #dungeonView .dungeon-stage.flash-hit,
+html body.in-dungeon-mode #dungeonView .dungeon-stage.flash-crit,
+html body.in-dungeon-mode #dungeonView .dungeon-stage.flash-loot,
+html body.in-dungeon-mode #dungeonView .dungeon-stage.player-hurt-shake,
+html body.in-dungeon-mode #dungeonView .dungeon-stage.player-heavy-shake {
   position: relative !important;
   flex: 1 1 auto !important;
   width: 100% !important;
@@ -94,6 +90,30 @@ html body.in-dungeon-mode #dungeonView .dungeon-stage {
   padding: 6px !important;
   box-sizing: border-box !important;
   overflow: hidden !important;
+  transform: none !important;
+  filter: none !important;
+  animation: none !important;
+}
+
+/* 震動只作用於迷宮畫布容器，不影響任何 UI 按鈕 */
+#hudCanvasWrap.canvas-hurt-shake {
+  animation: stageHurtShake 0.22s ease-out;
+}
+#hudCanvasWrap.canvas-heavy-shake {
+  animation: stageHeavyShake 0.36s ease-out;
+}
+@keyframes stageHurtShake {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  25% { transform: translate3d(-5px, 3px, 0); }
+  55% { transform: translate3d(5px, -3px, 0); }
+  80% { transform: translate3d(-3px, 2px, 0); }
+}
+@keyframes stageHeavyShake {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  20% { transform: translate3d(-10px, 5px, 0); }
+  45% { transform: translate3d(10px, -5px, 0); }
+  70% { transform: translate3d(-6px, -3px, 0); }
+  88% { transform: translate3d(5px, 3px, 0); }
 }
 
 /* ===== 頂部不遮擋狀態與選單列 (#hudTopBarRow) ===== */
@@ -106,14 +126,20 @@ html body.in-dungeon-mode #dungeonView .dungeon-stage {
   justify-content: space-between;
   gap: 6px;
   width: 100%;
+  padding: 3px 2px 0;
   margin-bottom: 4px;
+  box-sizing: border-box;
   pointer-events: none;
+  transform: translateZ(0);
 }
 
+/* 關鍵修復：改用 flex: 1 1 0 + min-width: 0，絕不擠出右側選單掣 */
 #hudTopStatusWrap {
   position: relative;
   pointer-events: auto;
-  max-width: calc(100% - 142px);
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .hud-glass-pill {
@@ -122,43 +148,43 @@ html body.in-dungeon-mode #dungeonView .dungeon-stage {
   gap: 6px;
   padding: 5px 10px;
   border-radius: 999px;
-  background: rgba(5, 14, 26, 0.9);
+  background: rgba(6, 16, 30, 0.95);
   border: 1.5px solid rgba(80, 224, 225, 0.85);
   color: #f1f5f9;
   font-size: 12px;
   font-weight: 700;
   cursor: pointer;
-  backdrop-filter: blur(6px);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.65);
-  transition: border-color 0.15s, transform 0.15s;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.6);
   max-width: 100%;
+  box-sizing: border-box;
   overflow: hidden;
 }
 .hud-glass-pill.pill-hurt-flash {
   border-color: #ff2e55 !important;
-  box-shadow: 0 0 16px rgba(255, 46, 85, 0.85) !important;
+  box-shadow: 0 0 14px rgba(255, 46, 85, 0.85) !important;
 }
-.hud-pill-lv { color: #fde047; white-space: nowrap; font-size: 11px; }
-.hud-pill-orbs { color: #d8b4fe; font-weight: 800; letter-spacing: 0.5px; white-space: nowrap; font-size: 11px; }
+.hud-pill-lv { color: #fde047; white-space: nowrap; font-size: 11px; flex-shrink: 0; }
+.hud-pill-orbs { color: #d8b4fe; font-weight: 800; letter-spacing: 0.5px; white-space: nowrap; font-size: 11px; flex-shrink: 0; }
 
 .hud-mini-bar {
   position: relative;
-  width: 44px;
+  width: 42px;
   height: 13px;
-  background: rgba(15, 23, 42, 0.94);
+  background: rgba(15, 23, 42, 0.96);
   border-radius: 99px;
   overflow: hidden;
   border: 1px solid rgba(148, 163, 184, 0.45);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex-shrink: 0;
+  flex-shrink: 1;
+  min-width: 28px;
 }
 .hud-mini-bar i {
   position: absolute;
   left: 0; top: 0; bottom: 0;
   width: 100%;
-  transition: width 0.2s ease;
+  transition: width 0.18s ease;
 }
 .hud-mini-bar.hp i { background: linear-gradient(90deg, #dc2626, #fb7185); }
 .hud-mini-bar.mp i { background: linear-gradient(90deg, #0284c7, #38bdf8); }
@@ -175,43 +201,46 @@ html body.in-dungeon-mode #dungeonView .dungeon-stage {
   position: absolute;
   top: calc(100% + 6px);
   left: 0;
-  width: min(270px, 84vw);
+  width: min(270px, 86vw);
   padding: 10px 12px;
   border-radius: 10px;
-  background: rgba(5, 13, 24, 0.96);
+  background: rgba(5, 13, 24, 0.98);
   border: 1.5px solid #50e0e1;
-  backdrop-filter: blur(8px);
-  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.88);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.9);
   font-size: 12px;
   color: #e2e8f0;
-  z-index: 40;
+  z-index: 42;
 }
 .hud-detail-row { display: flex; justify-content: space-between; margin-bottom: 4px; }
 .hud-detail-row.muted-row { color: #94a3b8; font-size: 11px; margin-top: 6px; margin-bottom: 0; }
 .hud-exp-track { height: 5px; background: #0f172a; border-radius: 99px; overflow: hidden; margin: 3px 0; }
 .hud-exp-track i { display: block; height: 100%; width: 0%; background: #fde047; }
 
-/* 右上角：小地圖 ＋ ☰ 一鍵收合選單按鈕群 */
+/* 右上角：小地圖 ＋ ☰ 一鍵收合選單按鈕群（保證 100% 完整顯示不折行不裁切） */
 #hudTopRightActions {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   pointer-events: auto;
-  flex-shrink: 0;
+  flex: 0 0 auto;
+  white-space: nowrap;
+  padding-right: 2px;
 }
 
 html body.in-dungeon-mode #floatingMiniMapBtn {
   position: static !important;
   display: inline-flex !important;
   align-items: center !important;
-  gap: 4px !important;
-  padding: 5px 9px !important;
+  gap: 3px !important;
+  padding: 5px 8px !important;
   border-radius: 999px !important;
   font-size: 11px !important;
-  background: rgba(6, 16, 28, 0.9) !important;
+  white-space: nowrap !important;
+  flex-shrink: 0 !important;
+  background: rgba(6, 16, 28, 0.95) !important;
   border: 1.5px solid #50e0e1 !important;
   color: #eff8ff !important;
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.55) !important;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.55) !important;
   margin: 0 !important;
 }
 
@@ -220,15 +249,17 @@ html body.in-dungeon-mode #floatingMiniMapBtn {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 5px 11px;
+  padding: 5px 10px;
   border-radius: 999px;
-  background: rgba(8, 22, 38, 0.92);
+  background: rgba(8, 22, 38, 0.96);
   border: 1.5px solid #fbbf24;
   color: #fde047;
   font-size: 12px;
   font-weight: 800;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.6);
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.6);
   touch-action: manipulation;
 }
 .hud-menu-toggle-btn.active {
@@ -238,8 +269,8 @@ html body.in-dungeon-mode #floatingMiniMapBtn {
 }
 .hud-menu-alert-badge {
   position: absolute;
-  top: -5px;
-  right: -4px;
+  top: -4px;
+  right: -2px;
   min-width: 16px;
   height: 16px;
   padding: 0 4px;
@@ -252,7 +283,6 @@ html body.in-dungeon-mode #floatingMiniMapBtn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 0 8px rgba(250, 204, 21, 0.85);
 }
 .hud-menu-alert-badge.full {
   background: #ef4444;
@@ -261,28 +291,26 @@ html body.in-dungeon-mode #floatingMiniMapBtn {
 
 html body.in-dungeon-mode #floatingMiniMapPopover {
   position: absolute !important;
-  top: 46px !important;
-  right: 8px !important;
-  z-index: 38 !important;
+  top: 44px !important;
+  right: 6px !important;
+  z-index: 41 !important;
 }
 
 /* ===== 一鍵滑出式右方浮動工具選單 (#hudRightMiniDock) ===== */
 #hudRightMiniDock {
   position: absolute;
-  top: 46px;
-  right: 8px;
-  z-index: 39;
+  top: 44px;
+  right: 6px;
+  z-index: 43;
   display: grid;
-  grid-template-columns: repeat(2, 74px);
+  grid-template-columns: repeat(2, 78px);
   gap: 7px;
   padding: 9px;
-  background: rgba(5, 14, 26, 0.96);
+  max-width: calc(100vw - 20px);
+  background: rgba(5, 14, 26, 0.98);
   border: 2px solid #50e0e1;
   border-radius: 12px;
   box-shadow: 0 14px 34px rgba(0, 0, 0, 0.92);
-  backdrop-filter: blur(8px);
-  transform-origin: top right;
-  transition: opacity 0.16s ease, transform 0.16s ease;
 }
 #hudRightMiniDock.collapsed {
   display: none !important;
@@ -303,8 +331,12 @@ html body.in-dungeon-mode #floatingMiniMapPopover {
   font-weight: 700;
   cursor: pointer;
 }
-.dock-btn i { font-style: normal; font-size: 18px; }
-.dock-btn:hover, .dock-btn:active { border-color: #50e0e1; color: #fde047; }
+.dock-btn i { font-style: normal; font-size: 17px; }
+.dock-btn:hover, .dock-btn:active, .dock-btn.active-toggle {
+  border-color: #50e0e1;
+  color: #fde047;
+  background: #0d2740;
+}
 .dock-btn.danger {
   grid-column: 1 / -1;
   flex-direction: row;
@@ -312,7 +344,7 @@ html body.in-dungeon-mode #floatingMiniMapPopover {
   gap: 6px;
   border-color: rgba(244, 63, 94, 0.65);
   color: #fda4af;
-  background: rgba(69, 10, 26, 0.55);
+  background: rgba(69, 10, 26, 0.65);
 }
 .dock-badge {
   position: absolute;
@@ -329,18 +361,17 @@ html body.in-dungeon-mode #floatingMiniMapPopover {
 /* 浮動腰帶道具抽屜 */
 .hud-floating-drawer {
   position: absolute;
-  top: 48px;
-  right: 8px;
-  width: min(300px, 88vw);
+  top: 46px;
+  right: 6px;
+  width: min(300px, 90vw);
   max-height: 68%;
   overflow-y: auto;
-  z-index: 40;
+  z-index: 44;
   padding: 10px;
   border-radius: 10px;
-  background: rgba(5, 13, 24, 0.97);
+  background: rgba(5, 13, 24, 0.98);
   border: 2px solid #50e0e1;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.92);
-  backdrop-filter: blur(8px);
 }
 .hud-drawer-head {
   display: flex;
@@ -364,8 +395,8 @@ html body.in-dungeon-mode #floatingMiniMapPopover {
 }
 
 html body.in-dungeon-mode #dungeonView .dungeon-stage canvas#dungeonCanvas {
-  width: var(--hud-canvas-size, min(100%, 72dvh)) !important;
-  height: var(--hud-canvas-size, min(100%, 72dvh)) !important;
+  width: var(--hud-canvas-size, min(100%, 66dvh)) !important;
+  height: var(--hud-canvas-size, min(100%, 66dvh)) !important;
   max-width: 100% !important;
   max-height: 100% !important;
   aspect-ratio: 1 / 1 !important;
@@ -375,18 +406,51 @@ html body.in-dungeon-mode #dungeonView .dungeon-stage canvas#dungeonCanvas {
   border-radius: 6px;
 }
 
+/* BOSS 預警橫幅改為懸浮於迷宮畫布底部，絕不擠壓或改變下方按鍵位置 */
+.hud-boss-status {
+  position: absolute;
+  bottom: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 26;
+  max-width: 92%;
+  padding: 5px 14px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 800;
+  text-align: center;
+  pointer-events: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hud-boss-status.stun {
+  background: rgba(66, 52, 6, 0.94);
+  border: 1.5px solid #fde047;
+  color: #fef08a;
+}
+.hud-boss-status.danger {
+  background: rgba(110, 12, 38, 0.95);
+  border: 1.5px solid #fb7185;
+  color: #ffe4e6;
+  animation: pulseWarn 0.55s ease-in-out infinite alternate;
+}
+@keyframes pulseWarn {
+  from { transform: translateX(-50%) scale(0.98); opacity: 0.9; }
+  to { transform: translateX(-50%) scale(1.02); opacity: 1; }
+}
+
 /* ===== 常駐戰報 ＆ 全服特別消息視窗 (#hudLiveFeedPanel) ===== */
 #hudLiveFeedPanel {
   grid-area: feed;
   pointer-events: auto;
   display: flex;
   flex-direction: column;
-  background: rgba(4, 12, 22, 0.84);
+  background: rgba(4, 12, 22, 0.94);
   border: 1.5px solid rgba(80, 224, 225, 0.5);
   border-radius: 9px;
   overflow: hidden;
-  backdrop-filter: blur(6px);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.55);
   min-width: 0;
 }
 
@@ -409,8 +473,8 @@ html body.in-dungeon-mode #dungeonView .dungeon-stage canvas#dungeonCanvas {
   animation: worldTickerFlash 0.8s ease-out 2;
 }
 @keyframes worldTickerFlash {
-  0%, 100% { background: linear-gradient(90deg, rgba(251, 191, 36, 0.24), rgba(168, 85, 247, 0.16)); }
-  50% { background: linear-gradient(90deg, rgba(251, 191, 36, 0.62), rgba(244, 63, 94, 0.45)); }
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
 }
 
 #hudLiveLogHost {
@@ -447,46 +511,24 @@ html body.in-dungeon-mode #dungeonView .dungeon-stage canvas#dungeonCanvas {
 
 /* ===== 下方控制與戰報網格艙 (#hudGamepadOverlay) ===== */
 #hudGamepadOverlay {
-  z-index: 28;
+  position: relative;
+  z-index: 30;
   pointer-events: none;
   display: grid;
   width: 100%;
   box-sizing: border-box;
+  transform: translateZ(0);
 }
-
-.hud-boss-status {
-  grid-area: boss;
-  justify-self: center;
-  padding: 4px 14px;
-  border-radius: 999px;
-  font-size: 11.5px;
-  font-weight: 800;
-  text-align: center;
-  backdrop-filter: blur(4px);
-}
-.hud-boss-status.stun {
-  background: rgba(250, 204, 21, 0.26);
-  border: 1.5px solid #fde047;
-  color: #fef08a;
-}
-.hud-boss-status.danger {
-  background: rgba(225, 29, 72, 0.42);
-  border: 1.5px solid #fb7185;
-  color: #ffe4e6;
-  animation: pulseWarn 0.55s infinite alternate;
-}
-@keyframes pulseWarn { from { transform: scale(0.98); } to { transform: scale(1.03); } }
 
 .hud-atb-center {
   grid-area: atb;
   justify-self: center;
   width: 100%;
   max-width: 420px;
-  background: rgba(4, 12, 22, 0.78);
+  background: rgba(4, 12, 22, 0.92);
   padding: 3px 10px 5px;
   border-radius: 8px;
   border: 1px solid rgba(80, 224, 225, 0.45);
-  backdrop-filter: blur(4px);
   box-sizing: border-box;
 }
 .hud-atb-header {
@@ -497,38 +539,37 @@ html body.in-dungeon-mode #dungeonView .dungeon-stage canvas#dungeonCanvas {
   color: #bae6fd;
   margin-bottom: 2px;
 }
-.hud-atb-header .fast-run-txt {
-  color: #6ee7b7;
-}
+.hud-atb-header .fast-run-txt { color: #6ee7b7; }
 .hud-atb-track {
   height: 7px;
-  background: rgba(15, 23, 42, 0.95);
+  background: rgba(15, 23, 42, 0.98);
   border-radius: 99px;
   overflow: hidden;
   border: 1px solid #1e3a5f;
 }
-.hud-atb-track.shake { animation: atbShake 0.22s; }
+.hud-atb-track.shake { animation: atbShake 0.2s ease-out; }
 @keyframes atbShake {
   0%, 100% { transform: translateX(0); }
   35% { transform: translateX(-4px); }
   70% { transform: translateX(4px); }
 }
+/* 關鍵修復：移除 width transition，改用 GPU scaleX 零閃爍渲染 */
 .hud-atb-fill {
   height: 100%;
   width: 100%;
+  transform-origin: left center;
+  transform: scaleX(1);
+  will-change: transform;
   background: linear-gradient(90deg, #06b6d4, #38bdf8);
-  transition: width 0.05s linear;
 }
 .hud-atb-fill.ready {
   background: linear-gradient(90deg, #f59e0b, #fde047, #50e0e1);
-  box-shadow: 0 0 10px #fde047;
 }
 .hud-atb-fill.fast-ready {
   background: linear-gradient(90deg, #10b981, #34d399, #67e8f9);
-  box-shadow: 0 0 10px #34d399;
 }
 
-/* 左下十字鍵 */
+/* 左下十字鍵（移除 backdrop-filter，保證方向鍵永不隱形） */
 .hud-dpad {
   grid-area: dpad;
   justify-self: start;
@@ -541,17 +582,16 @@ html body.in-dungeon-mode #dungeonView .dungeon-stage canvas#dungeonCanvas {
   user-select: none;
 }
 .dpad-btn {
-  background: rgba(8, 22, 38, 0.68);
-  border: 1.5px solid rgba(80, 224, 225, 0.65);
+  background: rgba(8, 22, 38, 0.92);
+  border: 1.5px solid rgba(80, 224, 225, 0.72);
   color: #e0f2fe;
   border-radius: 10px;
   font-size: 18px;
   font-weight: 900;
   cursor: pointer;
-  backdrop-filter: blur(4px);
   touch-action: manipulation;
 }
-.dpad-btn:active { background: rgba(80, 224, 225, 0.48); transform: scale(0.93); }
+.dpad-btn:active { background: rgba(80, 224, 225, 0.45); transform: scale(0.93); }
 .dpad-btn.up { grid-column: 2; grid-row: 1; }
 .dpad-btn.left { grid-column: 1; grid-row: 2; }
 .dpad-btn.center { grid-column: 2; grid-row: 2; font-size: 14px; color: #fde047; }
@@ -585,52 +625,59 @@ html body.in-dungeon-mode #dungeonView .dungeon-stage canvas#dungeonCanvas {
   font-weight: 800;
   font-size: 11px;
   cursor: pointer;
-  backdrop-filter: blur(4px);
   touch-action: manipulation;
 }
 .hud-action-btn .btn-icon { font-size: 19px; line-height: 1.1; }
 .hud-action-btn.atk-btn {
-  width: 66px;
-  height: 66px;
-  background: rgba(185, 28, 28, 0.72);
+  width: 64px;
+  height: 64px;
+  background: rgba(185, 28, 28, 0.9);
   border: 2px solid #fca5a5;
   color: #fff;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.6);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.6);
 }
-.hud-action-btn.atk-btn:active { background: rgba(239, 68, 68, 0.92); transform: scale(0.93); }
+.hud-action-btn.atk-btn:active { background: rgba(239, 68, 68, 0.98); transform: scale(0.93); }
 
 .hud-action-btn.charge-btn {
   width: 54px;
   height: 54px;
-  background: rgba(109, 40, 217, 0.72);
+  background: linear-gradient(145deg, rgba(109, 40, 217, 0.92), rgba(67, 56, 202, 0.92));
   border: 2px solid #d8b4fe;
   color: #f3e8ff;
+  box-shadow: 0 0 12px rgba(168, 85, 247, 0.45);
+}
+.hud-action-btn.charge-btn.maxed {
+  background: linear-gradient(145deg, rgba(180, 83, 9, 0.95), rgba(190, 18, 60, 0.92));
+  border-color: #fde047;
+  color: #fef08a;
 }
 .hud-action-btn.charge-btn.cooldown {
-  background: rgba(30, 41, 59, 0.88);
+  background: rgba(30, 41, 59, 0.94);
   border-color: #ef4444;
   color: #fca5a5;
+  box-shadow: none;
 }
 .hud-mage-toggle {
   padding: 3px 8px;
   border-radius: 99px;
   font-size: 10px;
   font-weight: 700;
-  background: rgba(14, 116, 144, 0.86);
+  background: rgba(14, 116, 144, 0.94);
   border: 1px solid #67e8f9;
   color: #ecfeff;
   cursor: pointer;
 }
 
+/* ===== 技能掣與三階充能強化顏色（翠綠 / 紫電 / 金紅 MAX） ===== */
 .hud-skills-grid {
   display: grid;
-  grid-template-columns: repeat(2, 72px);
+  grid-template-columns: repeat(2, 74px);
   grid-template-rows: repeat(2, 56px);
   gap: 6px;
 }
 .hud-skill-btn {
   position: relative;
-  background: rgba(7, 20, 34, 0.75);
+  background: rgba(7, 20, 34, 0.92);
   border: 1.5px solid rgba(56, 189, 248, 0.65);
   border-radius: 10px;
   color: #f1f5f9;
@@ -640,114 +687,183 @@ html body.in-dungeon-mode #dungeonView .dungeon-stage canvas#dungeonCanvas {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  backdrop-filter: blur(4px);
   touch-action: manipulation;
-}
-.hud-skill-btn.orb-boosted {
-  border-color: #fde047;
-  box-shadow: 0 0 10px rgba(250, 204, 21, 0.45), inset 0 0 8px rgba(192, 132, 252, 0.35);
+  transition: transform 0.14s ease, border-color 0.2s ease, background 0.2s ease;
 }
 .hud-skill-btn:disabled { opacity: 0.42; cursor: not-allowed; }
 .hud-skill-btn .sk-key { position: absolute; top: 2px; left: 5px; font-size: 9px; color: #94a3b8; }
+.hud-skill-btn .sk-tier-tag {
+  position: absolute;
+  top: -6px;
+  right: -4px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  font-size: 8.5px;
+  font-weight: 900;
+  letter-spacing: 0.2px;
+  line-height: 1.25;
+  pointer-events: none;
+}
 .hud-skill-btn .sk-name { font-size: 11px; line-height: 1.15; text-align: center; }
 .hud-skill-btn .sk-meta { font-size: 9px; color: #7dd3fc; margin-top: 2px; }
 
+/* 1 珠：⚡ 翠綠共鳴 (1.25x) */
+.hud-skill-btn.orb-tier-1 {
+  background: linear-gradient(160deg, rgba(6, 46, 38, 0.95), rgba(7, 24, 36, 0.95));
+  border: 2px solid #34d399;
+  box-shadow: 0 0 10px rgba(16, 185, 129, 0.45), inset 0 0 8px rgba(52, 211, 153, 0.22);
+}
+.hud-skill-btn.orb-tier-1 .sk-meta { color: #6ee7b7; font-weight: 700; }
+.hud-skill-btn.orb-tier-1 .sk-tier-tag { background: #10b981; color: #022c22; }
+
+/* 2 珠：🔥 紫電超載 (1.50x) */
+.hud-skill-btn.orb-tier-2 {
+  background: linear-gradient(160deg, rgba(54, 16, 82, 0.95), rgba(15, 20, 44, 0.95));
+  border: 2px solid #e879f9;
+  box-shadow: 0 0 13px rgba(192, 132, 252, 0.6), inset 0 0 10px rgba(232, 121, 249, 0.3);
+}
+.hud-skill-btn.orb-tier-2 .sk-meta { color: #f0abfc; font-weight: 800; }
+.hud-skill-btn.orb-tier-2 .sk-tier-tag { background: linear-gradient(90deg, #a855f7, #ec4899); color: #fff; }
+
+/* 3 珠滿載：👑 熾金紅極限共鳴 (1.85x + CD-1) */
+.hud-skill-btn.orb-tier-3 {
+  background: linear-gradient(160deg, rgba(88, 22, 28, 0.96), rgba(66, 38, 6, 0.95));
+  border: 2px solid #fde047;
+  box-shadow: 0 0 16px rgba(251, 191, 36, 0.72), inset 0 0 12px rgba(244, 63, 94, 0.42);
+}
+.hud-skill-btn.orb-tier-3 .sk-name { color: #fef08a; }
+.hud-skill-btn.orb-tier-3 .sk-meta { color: #fde047; font-weight: 900; }
+.hud-skill-btn.orb-tier-3 .sk-tier-tag {
+  background: linear-gradient(90deg, #f59e0b, #ef4444);
+  color: #fff;
+  border: 1px solid #fef08a;
+}
+
+/* 充能光球飛抵技能格時的爆發回饋動畫 */
+.hud-skill-btn.skill-charge-hit {
+  animation: skillChargeImpact 0.42s cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes skillChargeImpact {
+  0% { transform: scale(1); filter: brightness(1); }
+  35% { transform: scale(1.16); filter: brightness(1.85); }
+  100% { transform: scale(1); filter: brightness(1); }
+}
+
+/* 充能飛行能量球與角色爆發光環（全屏無遮擋特效層） */
+.hud-charge-burst-ring {
+  position: fixed;
+  z-index: 96;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  pointer-events: none;
+  transform: translate(-50%, -50%) scale(0.4);
+  animation: chargeRingExpand 0.52s ease-out forwards;
+}
+@keyframes chargeRingExpand {
+  0% { opacity: 0.95; transform: translate(-50%, -50%) scale(0.4); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(4.2); }
+}
+.hud-flying-orb {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 97;
+  width: 16px;
+  height: 16px;
+  margin-left: -8px;
+  margin-top: -8px;
+  border-radius: 50%;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
 /* ==========================================================================
-   佈局 A：iPad 版 ＆ 寬屏模式 (min-width: 700px)
-   戰報常駐嵌於「左下十字鍵」與「右下充能＋技能」中間空位！
+   佈局 A：iPad 版、摺機展開版 ＆ 電腦寬屏模式 (min-width: 700px)
+   預設停靠於迷宮畫布下方＋底部避障內距，徹底杜絕摺機/iPad 下角系統列遮擋！
    ========================================================================== */
 @media (min-width: 700px) {
   #hudGamepadOverlay {
-    grid-template-columns: auto minmax(210px, 1fr) auto;
+    position: relative;
+    flex: 0 0 auto;
+    margin-top: 6px;
+    padding: 0 6px 8px;
+    grid-template-columns: auto minmax(200px, 1fr) auto;
     grid-template-areas:
-      "boss boss    boss"
-      ".    atb     ."
-      "dpad feed    actions";
+      ". atb ."
+      "dpad feed actions";
     align-items: end;
     gap: 6px 12px;
   }
 
-  /* 橫向寬屏：下方手掣與中間戰報半透明懸浮於底部兩側，畫布放到最大 */
-  @media (orientation: landscape) {
+  #hudLiveFeedPanel {
+    height: 112px;
+    max-height: 112px;
+    align-self: end;
+  }
+
+  /* 僅限真正電腦/超寬橫屏（非正方形摺機）才將左右手掣懸浮於兩側 */
+  @media (min-width: 1024px) and (min-aspect-ratio: 4/3) and (min-height: 620px) {
     #hudGamepadOverlay {
       position: absolute;
-      left: 10px;
-      right: 10px;
-      bottom: 8px;
+      left: 12px;
+      right: 12px;
+      bottom: calc(12px + env(safe-area-inset-bottom, 0px) + var(--hud-bottom-lift, 0px));
       width: auto;
+      padding: 0;
     }
-  }
-
-  /* iPad 直向：手掣與中間戰報獨立停靠於畫布下方，完全不遮迷宮 */
-  @media (orientation: portrait) {
-    #hudGamepadOverlay {
-      position: relative;
-      flex: 0 0 auto;
-      margin-top: 6px;
-    }
-  }
-
-  #hudLiveFeedPanel {
-    height: 118px;
-    max-height: 118px;
-    align-self: end;
   }
 }
 
 /* ==========================================================================
-   佈局 B：手機長直版 / 窄屏模式 (max-width: 699px)
-   掌機四段式無遮擋：頂狀態欄 ➔ 滿寬正方形迷宮 ➔ 長期常駐戰報區 ➔ 底部手掣
+   佈局 B：手機長直版 / 摺機外屏模式 (max-width: 699px)
    ========================================================================== */
 @media (max-width: 699px) {
   html body.in-dungeon-mode #dungeonView .dungeon-stage {
-    padding: 4px 5px !important;
+    padding: 4px 5px 6px !important;
   }
 
   .hud-glass-pill {
-    padding: 4px 8px;
-    gap: 5px;
+    padding: 4px 7px;
+    gap: 4px;
     font-size: 11px;
   }
   .hud-mini-bar {
-    width: 38px;
+    width: 34px;
     height: 12px;
+  }
+  html body.in-dungeon-mode #floatingMiniMapBtn {
+    padding: 4px 7px !important;
+    font-size: 10.5px !important;
+  }
+  .hud-menu-toggle-btn {
+    padding: 4px 9px;
+    font-size: 11px;
   }
 
   #hudGamepadOverlay {
     position: relative;
     flex: 0 0 auto;
     margin-top: 4px;
+    padding-bottom: 4px;
     grid-template-columns: auto 1fr;
     grid-template-areas:
-      "boss boss"
       "feed feed"
-      "atb  atb"
+      "atb atb"
       "dpad actions";
     align-items: end;
     gap: 5px 8px;
   }
 
   #hudLiveFeedPanel {
-    height: 70px;
-    max-height: 70px;
+    height: 68px;
+    max-height: 68px;
     width: 100%;
   }
 
-  #hudWorldBroadcastBar {
-    padding: 2px 7px;
-    font-size: 10.5px;
-  }
-
-  #hudLiveLogHost #battleLog {
-    font-size: 11px !important;
-    line-height: 1.32 !important;
-    padding: 3px 7px !important;
-  }
-
-  .hud-atb-center {
-    max-width: 100%;
-    padding: 2px 8px 4px;
-  }
+  #hudWorldBroadcastBar { padding: 2px 7px; font-size: 10.5px; }
+  #hudLiveLogHost #battleLog { font-size: 11px !important; line-height: 1.32 !important; padding: 3px 7px !important; }
+  .hud-atb-center { max-width: 100%; padding: 2px 8px 4px; }
 
   .hud-dpad {
     grid-template-columns: repeat(3, 43px);
@@ -763,30 +879,30 @@ html body.in-dungeon-mode #dungeonView .dungeon-stage canvas#dungeonCanvas {
   .hud-action-btn .btn-icon { font-size: 17px; }
 
   .hud-skills-grid {
-    grid-template-columns: repeat(2, 62px);
+    grid-template-columns: repeat(2, 63px);
     grid-template-rows: repeat(2, 48px);
     gap: 4px;
   }
   .hud-skill-btn .sk-name { font-size: 10.5px; }
 }
 
-/* 極小屏手機微調保護 (如 iPhone SE / 摺機外屏) */
-@media (max-width: 375px) {
+/* 極窄長直屏保護（摺機外屏 / 小屏手機 <= 390px） */
+@media (max-width: 390px) {
+  #hudPillCaret { display: none; }
+  .hud-mini-bar { width: 29px; }
+  .hud-pill-lv, .hud-pill-orbs { font-size: 10px; }
   .hud-dpad {
     grid-template-columns: repeat(3, 39px);
     grid-template-rows: repeat(3, 39px);
   }
   .hud-skills-grid {
-    grid-template-columns: repeat(2, 56px);
+    grid-template-columns: repeat(2, 57px);
     grid-template-rows: repeat(2, 44px);
   }
-  #hudLiveFeedPanel {
-    height: 60px;
-    max-height: 60px;
-  }
+  #hudLiveFeedPanel { height: 58px; max-height: 58px; }
 }
 
-/* ===== 受擊全屏邊緣紅光血霧 ＋ 鏡頭物理震動 ===== */
+/* ===== 受擊全屏邊緣紅光血霧（純 opacity 動畫，零卡頓） ===== */
 #hudDamageVignette {
   position: absolute;
   inset: 0;
@@ -795,42 +911,24 @@ html body.in-dungeon-mode #dungeonView .dungeon-stage canvas#dungeonCanvas {
   opacity: 0;
   border-radius: 8px;
 }
-#hudDamageVignette.active-blood { animation: bloodFlash 0.36s ease-out forwards; }
-#hudDamageVignette.active-heavy { animation: bloodHeavyFlash 0.55s ease-out forwards; }
-#hudDamageVignette.active-shield { animation: shieldFlash 0.34s ease-out forwards; }
-
-@keyframes bloodFlash {
-  0% { opacity: 1; box-shadow: inset 0 0 68px 22px rgba(255, 24, 68, 0.82); background: rgba(255, 20, 60, 0.14); }
-  100% { opacity: 0; box-shadow: inset 0 0 20px 0 rgba(255, 24, 68, 0); background: transparent; }
+#hudDamageVignette.active-blood {
+  box-shadow: inset 0 0 65px 20px rgba(255, 24, 68, 0.8);
+  background: rgba(255, 20, 60, 0.12);
+  animation: vigFadeOut 0.34s ease-out forwards;
 }
-@keyframes bloodHeavyFlash {
-  0% { opacity: 1; box-shadow: inset 0 0 95px 36px rgba(255, 10, 50, 0.95); background: rgba(255, 15, 50, 0.26); }
-  40% { opacity: 0.85; }
-  100% { opacity: 0; box-shadow: inset 0 0 30px 0 rgba(255, 10, 50, 0); background: transparent; }
+#hudDamageVignette.active-heavy {
+  box-shadow: inset 0 0 90px 32px rgba(255, 10, 50, 0.92);
+  background: rgba(255, 15, 50, 0.22);
+  animation: vigFadeOut 0.52s ease-out forwards;
 }
-@keyframes shieldFlash {
-  0% { opacity: 1; box-shadow: inset 0 0 60px 18px rgba(56, 189, 248, 0.8); background: rgba(56, 189, 248, 0.12); }
-  100% { opacity: 0; box-shadow: inset 0 0 15px 0 rgba(56, 189, 248, 0); }
+#hudDamageVignette.active-shield {
+  box-shadow: inset 0 0 55px 16px rgba(56, 189, 248, 0.8);
+  background: rgba(56, 189, 248, 0.12);
+  animation: vigFadeOut 0.32s ease-out forwards;
 }
-
-.dungeon-stage.player-hurt-shake {
-  animation: stageHurtShake 0.22s cubic-bezier(.36,.07,.19,.97) both;
-}
-.dungeon-stage.player-heavy-shake {
-  animation: stageHeavyShake 0.36s cubic-bezier(.36,.07,.19,.97) both;
-}
-@keyframes stageHurtShake {
-  0%, 100% { transform: translate(0, 0); }
-  20% { transform: translate(-6px, 3px); }
-  45% { transform: translate(6px, -4px); }
-  70% { transform: translate(-4px, 2px); }
-}
-@keyframes stageHeavyShake {
-  0%, 100% { transform: translate(0, 0); }
-  15% { transform: translate(-11px, 6px) rotate(-0.6deg); }
-  35% { transform: translate(11px, -6px) rotate(0.6deg); }
-  55% { transform: translate(-8px, -4px); }
-  80% { transform: translate(6px, 4px); }
+@keyframes vigFadeOut {
+  0% { opacity: 1; }
+  100% { opacity: 0; }
 }
 
 /* ===== 拋物線側向彈出高對比傷害數字 ===== */
@@ -848,36 +946,34 @@ html body.in-dungeon-mode #dungeonView .dungeon-stage canvas#dungeonCanvas {
 .float-number.player-hurt {
   font-size: 20px !important;
   color: #fff1f2 !important;
-  background: rgba(136, 19, 55, 0.92) !important;
+  background: rgba(136, 19, 55, 0.94) !important;
   border: 2px solid #fb7185 !important;
   padding: 3px 9px !important;
   border-radius: 999px !important;
-  text-shadow: 0 2px 4px #000, 0 0 10px #ff1e42 !important;
-  box-shadow: 0 4px 14px rgba(255, 20, 60, 0.65), 2px 2px 0 #000 !important;
+  text-shadow: 0 2px 4px #000 !important;
 }
 .float-number.shield-hit {
   font-size: 16px !important;
   color: #e0f2fe !important;
-  background: rgba(12, 74, 110, 0.9) !important;
+  background: rgba(12, 74, 110, 0.92) !important;
   border: 1.5px solid #38bdf8 !important;
   padding: 2px 8px !important;
   border-radius: 999px !important;
-  text-shadow: 0 1px 3px #000 !important;
 }
 .float-number.damage {
   font-size: 18px !important;
   color: #fef08a !important;
-  text-shadow: -2px -2px 0 #090d16, 2px -2px 0 #090d16, -2px 2px 0 #090d16, 2px 2px 0 #090d16, 0 3px 8px rgba(0,0,0,0.9) !important;
+  text-shadow: -2px -2px 0 #090d16, 2px -2px 0 #090d16, -2px 2px 0 #090d16, 2px 2px 0 #090d16 !important;
 }
 .float-number.crit {
-  font-size: 25px !important;
+  font-size: 24px !important;
   color: #fde047 !important;
-  text-shadow: -2px -2px 0 #7f1d1d, 2px -2px 0 #7f1d1d, -2px 2px 0 #7f1d1d, 2px 2px 0 #7f1d1d, 0 0 14px #f43f5e !important;
+  text-shadow: -2px -2px 0 #7f1d1d, 2px -2px 0 #7f1d1d, -2px 2px 0 #7f1d1d, 2px 2px 0 #7f1d1d, 0 0 12px #f43f5e !important;
 }
 
 @keyframes floatArcPop {
   0% { opacity: 0; transform: translate(-50%, -50%) scale(0.55); }
-  18% { opacity: 1; transform: translate(calc(-50% + var(--arc-x) * 0.55), calc(-50% + var(--arc-y) * 0.72)) scale(1.25); }
+  18% { opacity: 1; transform: translate(calc(-50% + var(--arc-x) * 0.55), calc(-50% + var(--arc-y) * 0.72)) scale(1.22); }
   42% { opacity: 1; transform: translate(calc(-50% + var(--arc-x) * 0.88), calc(-50% + var(--arc-y))) scale(1.0); }
   100% { opacity: 0; transform: translate(calc(-50% + var(--arc-x)), calc(-50% + var(--arc-y) + 16px)) scale(0.92); }
 }
