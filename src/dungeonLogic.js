@@ -1,4 +1,4 @@
-// src/dungeonLogic.js — 迷宮與寶箱生成、怪物掉落周圍格子、踏上拾取、4%掉裝與5%特別字頭系統
+// src/dungeonLogic.js — 15%硬核掉金、三階藥水(各上限5支)、6F/11F解鎖、全服戰報觸發與綜合戰力CP計算
 import {
   VIEWPORT_CONFIG, DROP_RATES, RARITY_TIERS, BASE_EQUIP_MATERIALS, SPECIAL_PREFIXES,
   CHEST_TIERS, BOSSES, SKILLS, ITEMS, EQUIP_ICON, getMobsForFloor, zoneFor
@@ -16,7 +16,6 @@ export function initDungeonLogic(cb) {
 const rand = (n) => Math.floor(Math.random() * n);
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 
-// ==================== 裝備顏色、屬性摘要與角色面板計算 ====================
 export function getRarityMeta(rarity) {
   return RARITY_TIERS[rarity] || RARITY_TIERS.white;
 }
@@ -41,7 +40,7 @@ export function equipSummary(item, tx = (z) => z) {
   return `${item.name}${enhTag} (${parts.join(' / ')})`;
 }
 
-// 戰士100%力量基準 ｜ 弓手=同力量戰士60% ｜ 法師魔攻=90%（支援5%稀有字頭額外百分比加成）
+// ==================== 角色戰鬥屬性與「綜合戰力 CP」計算 ====================
 export function stats(stateOverride) {
   const stState = stateOverride || hooks?.state;
   if (!stState?.player?.rpg) {
@@ -56,7 +55,6 @@ export function stats(stateOverride) {
   const aMult = 1 + ((eq.armor?.enhanceLv || 0) * 0.08);
   const accStats = eq.accessory?.stats || {};
 
-  // 統計 5% 稀有字頭帶來的額外百分比加成
   let prefixAtkPct = 0, prefixDefPct = 0, prefixHpPct = 0, prefixMpFlat = 0;
   [eq.weapon, eq.armor, eq.accessory].forEach((it) => {
     if (it?.prefixBonus) {
@@ -96,6 +94,18 @@ export function stats(stateOverride) {
   return { ...b, maxHp, maxMp, phyAtk, magAtk, phyDef, magDef, crit, dodge };
 }
 
+export function calcCombatPower(stateOverride) {
+  const st = stats(stateOverride);
+  const mainAtk = Math.max(st.phyAtk || 0, st.magAtk || 0);
+  return Math.round(
+    st.maxHp * 0.5 +
+    st.maxMp * 0.8 +
+    mainAtk * 4.5 +
+    (st.phyDef + st.magDef) * 2.5 +
+    (st.crit + st.dodge) * 800
+  );
+}
+
 export function getMageBasicMpCost(stateOverride) {
   const stState = stateOverride || hooks?.state;
   const intVal = stState?.player?.rpg?.baseStats?.int || 10;
@@ -106,13 +116,26 @@ export function nextExp(level) {
   return Math.floor(40 * Math.pow(level, 1.55) + 30 * level);
 }
 
+// 依據樓層決定掉落初級／中級／高級紅藍水
+function rollPotionTypeForFloor(floor) {
+  const isHp = Math.random() < 0.62;
+  if (floor >= 51) {
+    const high = Math.random() < 0.68;
+    return isHp ? (high ? 'hp_high' : 'hp_mid') : (high ? 'mp_high' : 'mp_mid');
+  }
+  if (floor >= 21) {
+    const mid = Math.random() < 0.72;
+    return isHp ? (mid ? 'hp_mid' : 'hp') : (mid ? 'mp_mid' : 'mp');
+  }
+  return isHp ? 'hp' : 'mp';
+}
+
 // ==================== 裝備生成（五階顏色 ＋ 嚴格 ≤5% 特別字頭） ====================
 export function generateEquipment(floor, source = 'mob') {
   const luk = hooks?.state?.player?.rpg?.baseStats?.luk || 10;
   const lukBonus = Math.min(0.08, luk * 0.0015);
   const r = Math.random();
 
-  // 依據來源決定五階稀有度機率（小怪多為白/綠，黃金箱與首領高機率出藍/紫/金）
   let rarity = 'white';
   if (source === 'boss' || source === 'gold_chest') {
     const legCut = 0.12 + Math.min(0.12, floor * 0.002) + lukBonus * 0.5;
@@ -121,9 +144,8 @@ export function generateEquipment(floor, source = 'mob') {
   } else if (source === 'silver_chest') {
     rarity = r < 0.04 + lukBonus * 0.4 ? 'gold' : r < 0.22 ? 'purple' : r < 0.62 ? 'blue' : 'green';
   } else if (source === 'shop') {
-    rarity = r < 0.06 ? 'purple' : r < 0.30 ? 'blue' : r < 0.68 ? 'green' : 'white';
+    rarity = r < 0.05 ? 'gold' : r < 0.16 ? 'purple' : r < 0.42 ? 'blue' : r < 0.75 ? 'green' : 'white';
   } else {
-    // 一般小怪與木箱：低層絕大多數為普通(白)與精良(綠)，極少數藍/紫/金
     const floorFactor = Math.min(0.10, floor * 0.0012);
     if (r < 0.008 + floorFactor * 0.25) rarity = 'gold';
     else if (r < 0.035 + floorFactor * 0.6) rarity = 'purple';
@@ -135,19 +157,15 @@ export function generateEquipment(floor, source = 'mob') {
   const rMeta = getRarityMeta(rarity);
   const rarityMult = rMeta.mult;
 
-  // 選擇乾淨材質名（隨樓層推進）
   let mat = BASE_EQUIP_MATERIALS[0];
   for (const m of BASE_EQUIP_MATERIALS) {
     if (floor >= m.minF) mat = m;
   }
 
-  // 嚴格鎖定 5% 機率 (DROP_RATES.specialPrefixRate = 0.05) 才會有特別字頭！
   const hasSpecialPrefix = Math.random() < DROP_RATES.specialPrefixRate;
   const chosenPrefix = hasSpecialPrefix ? pick(SPECIAL_PREFIXES) : null;
   const pfxZh = chosenPrefix ? chosenPrefix.zh : '';
   const pfxBonus = chosenPrefix ? { ...chosenPrefix.statBonus } : null;
-
-  // 若抽中 5% 特別字頭，基礎數值再額外微幅上調 8%
   const totalMult = rarityMult * (hasSpecialPrefix ? 1.08 : 1.0);
 
   const slotRoll = Math.random();
@@ -201,7 +219,6 @@ export function generateEquipment(floor, source = 'mob') {
   };
 }
 
-// ==================== 浮動數字與舞台閃光（自動對齊 11×11 / 15×15 視角） ====================
 export function floatText(x, y, text, kind = 'damage', customColor = null) {
   const d = hooks?.state?.dungeon;
   const c = document.getElementById('dungeonCanvas');
@@ -259,7 +276,7 @@ export function hasLineOfSight(grid, x0, y0, x1, y1) {
   }
 }
 
-// ==================== 迷宮生成（含房間像素寶箱與 25 款理科小怪） ====================
+// ==================== 迷宮生成 ====================
 export function createDungeon(floor) {
   const { state } = hooks;
   const isBoss = floor % 5 === 0;
@@ -354,7 +371,6 @@ export function createDungeon(floor) {
       });
     }
 
-    // 生成每層 1~2 個像素寶箱（木箱／白銀箱／黃金箱）
     const chestCount = DROP_RATES.chestsPerFloorMin + rand(DROP_RATES.chestsPerFloorMax - DROP_RATES.chestsPerFloorMin + 1);
     const candidateRooms = rooms.slice(1, -1).length ? rooms.slice(1, -1) : rooms.slice(1);
     for (let cIdx = 0; cIdx < chestCount && candidateRooms.length > 0; cIdx++) {
@@ -381,7 +397,6 @@ export function createDungeon(floor) {
     }
   }
 
-  // 回城傳送陣位置（普通層放在中間房間，首領層擊敗首領後開啟）
   const midRoom = rooms[Math.floor(rooms.length / 2)] || startRoom;
   let portalX = isBoss ? Math.floor(size / 2) - 2 : midRoom.cx;
   let portalY = isBoss ? 5 : midRoom.cy;
@@ -414,16 +429,14 @@ export function createDungeon(floor) {
   revealAround(playerPos.x, playerPos.y);
 }
 
-// ==================== 戰利品散落周圍格子（拋物線彈跳動畫） ====================
+// ==================== 地面掉落散開與寶箱開啟（15% 硬核掉金） ====================
 function findNearbyDropTiles(originX, originY, count) {
   const d = hooks.state.dungeon;
-  // 由近到遠搜尋 3×3 與 5×5 內可行走且不重疊樓梯／未開寶箱的格子
   const offsets = [
     [0, 0], [-1, 0], [1, 0], [0, -1], [0, 1],
     [-1, -1], [1, -1], [-1, 1], [1, 1],
     [-2, 0], [2, 0], [0, -2], [0, 2], [-2, -1], [2, -1], [-2, 1], [2, 1]
   ];
-  // 將鄰近格輕微洗牌，讓噴寶方向自然散開
   const ring1 = offsets.slice(1, 9).sort(() => Math.random() - 0.5);
   const ring2 = offsets.slice(9).sort(() => Math.random() - 0.5);
   const ordered = count === 1 ? [offsets[0], ...ring1] : [...ring1, offsets[0], ...ring2];
@@ -434,7 +447,6 @@ function findNearbyDropTiles(originX, originY, count) {
     const gx = originX + ox, gy = originY + oy;
     if (gx < 1 || gy < 1 || gx >= d.size - 1 || gy >= d.size - 1) continue;
     if (d.grid[gy]?.[gx] !== 1) continue;
-    // 避免直接疊在玩家當前站立格（若有多格可選，優先掉在旁邊讓玩家踏上去撿！）
     if (gx === d.player.x && gy === d.player.y && (ox !== 0 || oy !== 0 || ring1.length > 0)) {
       if (ordered.length > count + 1) continue;
     }
@@ -471,7 +483,6 @@ export function spawnDropsAround(originX, originY, rawDrops) {
   });
 }
 
-// ==================== 開啟像素寶箱（華麗沖天光柱 ＋ 四散噴寶） ====================
 export function openChest(chest) {
   const { state, tx, log, showToast, renderDungeon } = hooks;
   const d = state.dungeon;
@@ -486,23 +497,22 @@ export function openChest(chest) {
 
   const count = cfg.dropCount[0] + rand(cfg.dropCount[1] - cfg.dropCount[0] + 1);
   const drops = [];
+  const gMult = DROP_RATES.goldValueMult || 0.15;
 
   for (let i = 0; i < count; i++) {
     if (i === 0) {
-      // 第一件必定是大袋金幣
       const mult = chest.tier === 'gold' ? 3.5 : chest.tier === 'silver' ? 2.2 : 1.4;
-      const amt = Math.round((16 + d.floor * 6 + rand(12)) * mult);
+      const amt = Math.max(2, Math.round((16 + d.floor * 6 + rand(12)) * mult * gMult));
       drops.push({ kind: 'gold', amount: amt });
     } else if (i === 1 && Math.random() < cfg.equipChance) {
-      // 寶箱專屬高品質裝備判定
       const src = chest.tier === 'gold' ? 'gold_chest' : chest.tier === 'silver' ? 'silver_chest' : 'mob';
       const eq = generateEquipment(d.floor, src);
       drops.push({ kind: 'equip', item: eq, rarity: eq.rarity, slot: eq.slot });
     } else if (Math.random() < 0.55) {
-      const pType = Math.random() < 0.6 ? 'hp' : 'mp';
+      const pType = rollPotionTypeForFloor(d.floor);
       drops.push({ kind: 'potion', potionType: pType });
     } else {
-      const amt = Math.round(12 + d.floor * 4 + rand(10));
+      const amt = Math.max(1, Math.round((12 + d.floor * 4 + rand(10)) * gMult));
       drops.push({ kind: 'gold', amount: amt });
     }
   }
@@ -510,13 +520,13 @@ export function openChest(chest) {
   spawnDropsAround(chest.x, chest.y, drops);
   floatText(chest.x, chest.y, `✨ ${tx(cfg.zh, cfg.en)}！`, 'heal', cfg.particleCol);
   log(tx(`🎁 打開了【${cfg.zh}】，戰利品散落在四周地板！踏上去即可拾取！`, `🎁 Opened ${cfg.en}! Step on loot to pick up!`), 'gold');
-  showToast(tx(`✨ 開啟${cfg.zh}！踏上地面發光物拾取`, `✨ Opened ${cfg.en}!`), 'loot');
+  showToast(tx(`✨ 開啟${cfg.zh}！踏上地面光柱拾取`, `✨ Opened ${cfg.en}!`), 'loot');
   renderDungeon();
 }
 
-// ==================== 踏上地面戰利品自動拾取 ====================
+// ==================== 踏上拾取（每種藥水獨立上限 5 支 ＋ 傳說／字頭裝全服廣播） ====================
 export function pickupGroundDropsAt(x, y) {
-  const { state, tx, log, showToast, renderBelt } = hooks;
+  const { state, tx, log, showToast, renderBelt, broadcastEvent } = hooks;
   const d = state.dungeon;
   if (!d || !d.groundDrops?.length) return;
 
@@ -539,23 +549,29 @@ export function pickupGroundDropsAt(x, y) {
     } else if (g.kind === 'potion') {
       const pType = g.potionType || 'hp';
       const meta = ITEMS[pType] || ITEMS.hp;
+      const maxStack = meta.maxStack || 5;
       const existing = p.belt.find((b) => b.kind === 'item' && b.type === pType);
+
       if (existing) {
-        existing.qty = (existing.qty || 1) + 1;
-        spawnPickupFx(x, y, meta.color);
-        floatText(x, y, `+1 ${tx(meta.nameZh, meta.nameEn)}`, 'heal', meta.color);
-        log(tx(`🧪 拾獲【${meta.nameZh}】放入腰帶（共 ${existing.qty} 瓶）！`, `Picked up ${meta.nameEn}!`), 'good');
-        renderBelt();
+        if ((existing.qty || 1) >= maxStack) {
+          remaining.push(g);
+          showToast(tx(`${meta.icon}【${meta.nameZh}】攜帶數量已達上限 (${maxStack}/${maxStack})！`, `${meta.nameEn} max stack (${maxStack}/${maxStack}) reached!`), 'bad');
+        } else {
+          existing.qty = (existing.qty || 1) + 1;
+          spawnPickupFx(x, y, meta.color);
+          floatText(x, y, `+1 ${tx(meta.nameZh, meta.nameEn)}`, 'heal', meta.color);
+          log(tx(`${meta.icon} 拾獲【${meta.nameZh}】（目前 ${existing.qty}/${maxStack}）！`, `Picked up ${meta.nameEn} (${existing.qty}/${maxStack})!`), 'good');
+          renderBelt();
+        }
       } else if (p.belt.length < 8) {
         p.belt.push({ kind: 'item', type: pType, qty: 1 });
         spawnPickupFx(x, y, meta.color);
         floatText(x, y, `+1 ${tx(meta.nameZh, meta.nameEn)}`, 'heal', meta.color);
-        log(tx(`🧪 拾獲【${meta.nameZh}】放入腰帶！`, `Picked up ${meta.nameEn}!`), 'good');
+        log(tx(`${meta.icon} 拾獲【${meta.nameZh}】（目前 1/${maxStack}）！`, `Picked up ${meta.nameEn} (1/${maxStack})!`), 'good');
         renderBelt();
       } else {
-        // 腰帶已滿，保留在地上不消失
         remaining.push(g);
-        showToast(tx('🎒 腰帶 8 格已滿！請先使用藥水或整理腰帶再拾取。', 'Belt full (8/8)! Free a slot to pick up.'), 'bad');
+        showToast(tx('🎒 腰帶 8 格已滿！請先點擊道具使用或整理腰帶。', 'Belt full (8/8)! Free a slot to pick up.'), 'bad');
       }
     } else if (g.kind === 'equip' && g.item) {
       const eq = g.item;
@@ -568,10 +584,14 @@ export function pickupGroundDropsAt(x, y) {
         log(`🎒 拾獲入腰帶：${formatEquipNameHtml(eq)}！`, 'gold');
         showToast(tx(`🎁 拾獲：${eq.name}`, `Looted: ${eq.name}`), 'loot');
         renderBelt();
+
+        // 若拾獲【傳說】或【5%特別字頭】神裝，自動發送全服廣播！
+        if ((eq.rarity === 'gold' || eq.hasSpecialPrefix) && broadcastEvent) {
+          broadcastEvent(`🟠 神裝降臨！在 ${d.floor}F 拾獲了 ${eq.name}！`);
+        }
       } else {
-        // 腰帶滿 8 格時保留在地上，讓玩家自行決定是否丟棄舊物再撿
         remaining.push(g);
-        showToast(tx(`🎒 腰帶已滿 8 格！【${eq.name}】仍留在地上，可點擊腰帶整理後再踏上拾取。`, 'Belt full! Item stays on floor.'), 'bad');
+        showToast(tx(`🎒 腰帶已滿 8 格！【${eq.name}】仍留在地上，點擊腰帶整理後再踏上拾取。`, 'Belt full! Item stays on floor.'), 'bad');
       }
     }
   }
@@ -579,9 +599,9 @@ export function pickupGroundDropsAt(x, y) {
   d.groundDrops = remaining;
 }
 
-// ==================== 升級、冷卻、傷害與戰鬥結算 ====================
+// ==================== 升級、冷卻與戰鬥結算（含首殺 BOSS 與等級里程碑廣播） ====================
 export function levelUp() {
-  const { state, tx, log } = hooks;
+  const { state, tx, log, broadcastEvent } = hooks;
   const p = state.player.rpg;
   while (p.level < 100 && p.exp >= nextExp(p.level)) {
     p.exp -= nextExp(p.level);
@@ -593,6 +613,11 @@ export function levelUp() {
     p.mp = st.maxMp;
     spawnPickupFx(state.dungeon?.player?.x || 0, state.dungeon?.player?.y || 0, '#fde047');
     log(tx(`🎉 升級！達到 LV ${p.level}（獲得 2 點自由配點）！`, `🎉 Level Up! LV ${p.level}!`), 'gold');
+
+    // 每升 5 級里程碑自動在全服留言板廣播！
+    if (p.level % 5 === 0 && broadcastEvent) {
+      broadcastEvent(`🎉 等級突破！升上了 LV.${p.level}！`);
+    }
   }
 }
 
@@ -602,7 +627,6 @@ export function updateCooldowns() {
   Object.keys(d.cooldowns).forEach((k) => {
     d.cooldowns[k] = Math.max(0, d.cooldowns[k] - 1);
   });
-  // 法師天賦 A3 每回回魔
   const p = hooks.state.player?.rpg;
   if (p?.job === 'MAGE' && p.talents?.A3) {
     const st = stats();
@@ -611,7 +635,7 @@ export function updateCooldowns() {
 }
 
 export function dealDamage(enemy, dmg, label) {
-  const { state, tx, log, showToast } = hooks;
+  const { state, tx, log, showToast, broadcastEvent } = hooks;
   const d = state.dungeon;
   const p = state.player.rpg;
 
@@ -626,7 +650,6 @@ export function dealDamage(enemy, dmg, label) {
     d.enemies = d.enemies.filter((e) => e !== enemy);
     d.runKills++;
 
-    // 戰士天賦 B2 擊殺回血
     if (p.job === 'WARRIOR' && p.talents?.B2) {
       const st = stats();
       const heal = Math.max(2, Math.round(st.maxHp * 0.08 * p.talents.B2));
@@ -639,43 +662,51 @@ export function dealDamage(enemy, dmg, label) {
     p.exp += expGain;
     levelUp();
 
-    // 像素擊殺爆散特效
     spawnDeathBurstFx(enemy.x, enemy.y, enemy.accent || (isBoss ? '#ff4f79' : '#50e0e1'), isBoss);
 
-    // 計算怪物死亡後掉落在周圍格子的戰利品（必須踏上去才拾取！）
     const drops = [];
     const luk = p.baseStats?.luk || 10;
     const lukEquipBonus = Math.min(0.03, luk * 0.0008);
+    const gMult = DROP_RATES.goldValueMult || 0.15;
 
     if (isBoss) {
       p.statsRecord.bossKills = (p.statsRecord.bossKills || 0) + 1;
       d.bossDefeated = true;
       d.tiles.stairs.active = true;
       d.tiles.portal.active = true;
+
+      // 判定是否為該角色「首次擊破此層 BOSS」
+      if (!Array.isArray(p.clearedBossFloors)) p.clearedBossFloors = [];
+      const firstTimeBoss = !p.clearedBossFloors.includes(d.floor) && d.floor > (p.highestClearedFloor || 0);
+      if (!p.clearedBossFloors.includes(d.floor)) p.clearedBossFloors.push(d.floor);
+
       p.highestClearedFloor = Math.max(p.highestClearedFloor || 0, d.floor);
+      // 擊破 5F 自動解鎖 6F 出發點、擊破 10F 解鎖 11F 出發點！
       p.maxUnlockedFloor = Math.min(100, Math.max(p.maxUnlockedFloor || 1, d.floor + 1));
 
-      // 首領華麗噴出 2 袋大金幣 + 藥水 + 1~2 件高品質裝備
-      const bossGold = Math.floor((25 + d.floor * 9) * 3);
+      if (firstTimeBoss && broadcastEvent) {
+        broadcastEvent(`🏆 首通捷報！首次擊破了 ${d.floor}F 守關首領【${enemy.nameZh}】！`);
+      }
+
+      const bossGold = Math.max(6, Math.round((25 + d.floor * 9) * 3 * gMult));
       drops.push({ kind: 'gold', amount: bossGold });
-      drops.push({ kind: 'gold', amount: Math.floor(bossGold * 0.65) });
-      drops.push({ kind: 'potion', potionType: 'hp' });
+      drops.push({ kind: 'gold', amount: Math.max(4, Math.round(bossGold * 0.65)) });
+      drops.push({ kind: 'potion', potionType: rollPotionTypeForFloor(d.floor) });
       const eq1 = generateEquipment(d.floor, 'boss');
       drops.push({ kind: 'equip', item: eq1, rarity: eq1.rarity, slot: eq1.slot });
       if (Math.random() < 0.45) {
         const eq2 = generateEquipment(d.floor, 'boss');
         drops.push({ kind: 'equip', item: eq2, rarity: eq2.rarity, slot: eq2.slot });
       }
-      log(tx(`🏆 擊敗守關首領【${enemy.nameZh}】！傳送陣與下層樓梯已開啟，快去拾取滿地寶物！`, `🏆 Defeated Boss ${enemy.nameEn}!`), 'gold');
-      showToast(tx(`🏆 首領擊破！戰利品已散落四周！`, `🏆 Boss Defeated!`), 'loot');
+      log(tx(`🏆 擊敗守關首領【${enemy.nameZh}】！已解鎖 ${Math.min(100, d.floor + 1)}F 出發點，快去拾取地上寶物！`, `🏆 Defeated Boss ${enemy.nameEn}!`), 'gold');
+      showToast(tx(`🏆 首領擊破！已解鎖 ${Math.min(100, d.floor + 1)}F 傳送點！`, `🏆 Boss Defeated!`), 'loot');
     } else {
-      // 普通小怪／精英怪：高機率掉金幣袋，10% 掉藥水，僅 4% (精英 14%) 掉裝備！
       if (Math.random() < DROP_RATES.mobGoldChance || enemy.isElite) {
-        const goldAmt = Math.round((6 + d.floor * 3 + rand(6)) * (enemy.isElite ? 2.2 : 1));
+        const goldAmt = Math.max(1, Math.round((6 + d.floor * 3 + rand(6)) * gMult * (enemy.isElite ? 2.2 : 1)));
         drops.push({ kind: 'gold', amount: goldAmt });
       }
       if (Math.random() < DROP_RATES.mobPotionChance * (enemy.isElite ? 2 : 1)) {
-        drops.push({ kind: 'potion', potionType: Math.random() < 0.65 ? 'hp' : 'mp' });
+        drops.push({ kind: 'potion', potionType: rollPotionTypeForFloor(d.floor) });
       }
       const eqRate = (DROP_RATES.mobEquipChance + lukEquipBonus) * (enemy.isElite ? 3.2 : 1);
       if (Math.random() < eqRate) {
@@ -690,7 +721,6 @@ export function dealDamage(enemy, dmg, label) {
   }
 }
 
-// ==================== 普攻、技能與敵人回合移動 ====================
 export function attackEnemy(enemy, isBoss, mageStyle = 'magic') {
   const { state, askQuiz, renderAll, renderDungeon } = hooks;
   const st = stats();
@@ -921,14 +951,12 @@ export function move(dir) {
   const d = state.dungeon;
   const nx = d.player.x + delta[0], ny = d.player.y + delta[1];
 
-  // 1. 撞向怪物 -> 發動普攻
   const enemy = d.enemies.find((e) => e.x === nx && e.y === ny);
   if (enemy && dir !== 'wait') {
     triggerActiveNormalAttack(enemy, state.player.rpg.job === 'MAGE' ? state.mageAtkMode : null);
     return;
   }
 
-  // 2. 撞向未開啟的像素寶箱 -> 觸發華麗開箱與噴寶動畫！
   const closedChest = d.chests.find((c) => !c.opened && c.x === nx && c.y === ny);
   if (closedChest && dir !== 'wait') {
     openChest(closedChest);
@@ -945,11 +973,8 @@ export function move(dir) {
     d.player.x = nx;
     d.player.y = ny;
     revealAround(nx, ny);
-
-    // 3. 踏上地面戰利品格子 -> 自動拾取金幣／藥水／裝備！
     pickupGroundDropsAt(nx, ny);
 
-    // 4. 傳送陣與下層樓梯判定
     if (d.tiles.portal.active && nx === d.tiles.portal.x && ny === d.tiles.portal.y) {
       openConfirm(
         tx('💠 回城傳送陣', 'Return Gate'),
@@ -967,7 +992,6 @@ export function move(dir) {
       return;
     }
   } else {
-    // 原地待機也可嘗試拾取腳下剛騰出空間的裝備
     pickupGroundDropsAt(d.player.x, d.player.y);
   }
 
