@@ -1,16 +1,63 @@
-// src/dungeonLogic.js — 15%硬核掉金、三階藥水(各上限5支)、6F/11F解鎖、全服戰報觸發與綜合戰力CP計算
+// src/dungeonLogic.js — 完整版（已整合 ATB 即時行動條、3格能量珠、BOSS 15秒反擊破盾、大迷宮與樓層掉寶鎖）
 import {
   VIEWPORT_CONFIG, DROP_RATES, RARITY_TIERS, BASE_EQUIP_MATERIALS, SPECIAL_PREFIXES,
-  CHEST_TIERS, BOSSES, SKILLS, ITEMS, EQUIP_ICON, getMobsForFloor, zoneFor
+  CHEST_TIERS, BOSSES, SKILLS, ITEMS, EQUIP_ICON, getMobsForFloor
 } from './gameData.js';
 import {
   spawnProjectileFx, spawnChestOpenFx, spawnDeathBurstFx, spawnPickupFx
 } from './visualEngine.js';
+import {
+  DUNGEON_MAP_CONFIG, rollChestCountForFloor, rollChestTierForFloor, rollBalancedRarity
+} from './lootBalance.js';
+import {
+  initAtbBattle, resetAtbForNewFloor, consumeResonanceOrb,
+  triggerChargeOrbQuiz, performAtbAction
+} from './atbBattle.js';
+import {
+  initDungeonHud, refreshDungeonHudStatic, updateDungeonHudFrame, flashAtbNotReady
+} from './dungeonHud.js';
 
 let hooks = null;
 
 export function initDungeonLogic(cb) {
   hooks = cb;
+  if (hooks?.state) {
+    hooks.state.atbMode = true;
+  }
+
+  // 自動掛載 iPad / 摺機專用 HUD 與 ATB 引擎（免改 app.js）
+  initDungeonHud({
+    get state() { return hooks?.state; },
+    stats,
+    nextExp,
+    tx: (...args) => (hooks?.tx ? hooks.tx(...args) : args[0]),
+    onMove: (dir) => move(dir),
+    onNormalAttack: () => triggerActiveNormalAttack(),
+    onChargeOrb: () => triggerChargeOrbQuiz(),
+    onUseSkill: (sid) => useSkill(sid),
+    renderDungeon: () => hooks?.renderDungeon?.()
+  });
+
+  initAtbBattle({
+    get state() { return hooks?.state; },
+    stats,
+    tx: (...args) => (hooks?.tx ? hooks.tx(...args) : args[0]),
+    log: (...args) => hooks?.log?.(...args),
+    showToast: (...args) => hooks?.showToast?.(...args),
+    askQuiz: (...args) => hooks?.askQuiz?.(...args),
+    floatText,
+    dealDamage,
+    flashStage,
+    updateCooldowns,
+    enemyTurn,
+    settleRun: (...args) => hooks?.settleRun?.(...args),
+    renderAll: () => hooks?.renderAll?.(),
+    renderDungeon: () => hooks?.renderDungeon?.(),
+    renderBelt: () => hooks?.renderBelt?.(),
+    onHudUpdate: refreshDungeonHudStatic,
+    onAtbNotReady: flashAtbNotReady,
+    onFrameTick: updateDungeonHudFrame
+  });
 }
 
 const rand = (n) => Math.floor(Math.random() * n);
@@ -34,8 +81,8 @@ export function equipSummary(item, tx = (z) => z) {
   const parts = [];
   if (s.atk) parts.push(`攻+${Math.round(s.atk * enhMult)}`);
   if (s.def) parts.push(`防+${Math.round(s.def * enhMult)}`);
-  if (s.hp)  parts.push(`HP+${Math.round(s.hp * enhMult)}`);
-  if (s.mp)  parts.push(`MP+${s.mp}`);
+  if (s.hp) parts.push(`HP+${Math.round(s.hp * enhMult)}`);
+  if (s.mp) parts.push(`MP+${s.mp}`);
   const enhTag = item.enhanceLv ? ` +${item.enhanceLv}` : '';
   return `${item.name}${enhTag} (${parts.join(' / ')})`;
 }
@@ -44,7 +91,7 @@ export function equipSummary(item, tx = (z) => z) {
 export function stats(stateOverride) {
   const stState = stateOverride || hooks?.state;
   if (!stState?.player?.rpg) {
-    return { hp: 100, mp: 30, str: 10, int: 10, maxHp: 100, maxMp: 30, phyAtk: 20, magAtk: 20, phyDef: 10, magDef: 10, crit: 0.05, dodge: 0.03 };
+    return { hp: 100, mp: 30, str: 10, int: 10, agi: 10, maxHp: 100, maxMp: 30, phyAtk: 20, magAtk: 20, phyDef: 10, magDef: 10, crit: 0.05, dodge: 0.03 };
   }
   const p = stState.player.rpg;
   const b = p.baseStats;
@@ -60,15 +107,15 @@ export function stats(stateOverride) {
     if (it?.prefixBonus) {
       prefixAtkPct += it.prefixBonus.atkPct || 0;
       prefixDefPct += it.prefixBonus.defPct || 0;
-      prefixHpPct  += it.prefixBonus.hpPct || 0;
+      prefixHpPct += it.prefixBonus.hpPct || 0;
       prefixMpFlat += it.prefixBonus.mp || 0;
     }
   });
 
   const wAtk = Math.round((eq.weapon?.stats?.atk || 0) * wMult) + (accStats.atk || 0);
   const aDef = Math.round((eq.armor?.stats?.def || 0) * aMult) + (accStats.def || 0);
-  const aHp  = Math.round((eq.armor?.stats?.hp || 0) * aMult) + (accStats.hp || 0);
-  const aMp  = (accStats.mp || 0) + prefixMpFlat;
+  const aHp = Math.round((eq.armor?.stats?.hp || 0) * aMult) + (accStats.hp || 0);
+  const aMp = (accStats.mp || 0) + prefixMpFlat;
 
   const jobHpMult = 1 + (t.A3 && p.job === 'WARRIOR' ? t.A3 * 0.12 : 0) + (t.A2 && p.job === 'MAGE' ? t.A2 * 0.12 : 0) + prefixHpPct;
   const maxHp = Math.round((b.hp + (p.level - 1) * 6 + aHp) * prestigeMult * jobHpMult);
@@ -130,29 +177,10 @@ function rollPotionTypeForFloor(floor) {
   return isHp ? 'hp' : 'mp';
 }
 
-// ==================== 裝備生成（五階顏色 ＋ 嚴格 ≤5% 特別字頭） ====================
+// ==================== 裝備生成（五階顏色 ＋ 樓層品質硬鎖 ＋ ≤5% 特別字頭） ====================
 export function generateEquipment(floor, source = 'mob') {
   const luk = hooks?.state?.player?.rpg?.baseStats?.luk || 10;
-  const lukBonus = Math.min(0.08, luk * 0.0015);
-  const r = Math.random();
-
-  let rarity = 'white';
-  if (source === 'boss' || source === 'gold_chest') {
-    const legCut = 0.12 + Math.min(0.12, floor * 0.002) + lukBonus * 0.5;
-    const epiCut = legCut + 0.35;
-    rarity = r < legCut ? 'gold' : r < epiCut ? 'purple' : 'blue';
-  } else if (source === 'silver_chest') {
-    rarity = r < 0.04 + lukBonus * 0.4 ? 'gold' : r < 0.22 ? 'purple' : r < 0.62 ? 'blue' : 'green';
-  } else if (source === 'shop') {
-    rarity = r < 0.05 ? 'gold' : r < 0.16 ? 'purple' : r < 0.42 ? 'blue' : r < 0.75 ? 'green' : 'white';
-  } else {
-    const floorFactor = Math.min(0.10, floor * 0.0012);
-    if (r < 0.008 + floorFactor * 0.25) rarity = 'gold';
-    else if (r < 0.035 + floorFactor * 0.6) rarity = 'purple';
-    else if (r < 0.14 + floorFactor + lukBonus) rarity = 'blue';
-    else if (r < 0.44 + lukBonus) rarity = 'green';
-    else rarity = 'white';
-  }
+  const rarity = rollBalancedRarity(floor, source, luk);
 
   const rMeta = getRarityMeta(rarity);
   const rarityMult = rMeta.mult;
@@ -187,7 +215,7 @@ export function generateEquipment(floor, source = 'mob') {
   }
   if (slotRoll < 0.78) {
     const def = Math.max(1, Math.round((4 + floor * 1.7) * totalMult));
-    const hp  = Math.max(10, Math.round((22 + floor * 11) * totalMult));
+    const hp = Math.max(10, Math.round((22 + floor * 11) * totalMult));
     return {
       id: `eq_${Date.now()}_${rand(9999)}`,
       slot: 'armor',
@@ -203,7 +231,7 @@ export function generateEquipment(floor, source = 'mob') {
     };
   }
   const atk = Math.max(1, Math.round((4 + floor * 1.4) * totalMult));
-  const mp  = Math.max(4, Math.round((7 + floor * 2) * totalMult));
+  const mp = Math.max(4, Math.round((7 + floor * 2) * totalMult));
   return {
     id: `eq_${Date.now()}_${rand(9999)}`,
     slot: 'accessory',
@@ -236,7 +264,7 @@ export function floatText(x, y, text, kind = 'damage', customColor = null) {
   const vx = x - (d.player.x - half);
   const vy = y - (d.player.y - half);
   el.style.left = `${rect.left + (vx + 0.5) * (rect.width / view)}px`;
-  el.style.top  = `${rect.top + (vy + 0.28) * (rect.height / view)}px`;
+  el.style.top = `${rect.top + (vy + 0.28) * (rect.height / view)}px`;
   document.body.appendChild(el);
   setTimeout(() => el.remove(), 980);
 }
@@ -276,11 +304,12 @@ export function hasLineOfSight(grid, x0, y0, x1, y1) {
   }
 }
 
-// ==================== 迷宮生成 ====================
+// ==================== 迷宮生成（擴大版地圖 ＋ 稀少化樓層鎖寶箱） ====================
 export function createDungeon(floor) {
   const { state } = hooks;
+  const isBrandNewRun = !state.dungeon;
   const isBoss = floor % 5 === 0;
-  const size = isBoss ? 15 : 27;
+  const size = isBoss ? DUNGEON_MAP_CONFIG.bossSize : DUNGEON_MAP_CONFIG.normalSize;
   const grid = Array.from({ length: size }, () => Array(size).fill(0));
   const rooms = [];
 
@@ -290,9 +319,9 @@ export function createDungeon(floor) {
     }
     rooms.push({ cx: Math.floor(size / 2), cy: size - 4, x: 2, y: 2, w: size - 4, h: size - 4 });
   } else {
-    const targetRooms = 8;
-    for (let attempt = 0; attempt < 45 && rooms.length < targetRooms; attempt++) {
-      const w = 4 + rand(4), h = 4 + rand(4);
+    const targetRooms = DUNGEON_MAP_CONFIG.targetRooms;
+    for (let attempt = 0; attempt < DUNGEON_MAP_CONFIG.roomAttempts && rooms.length < targetRooms; attempt++) {
+      const w = 4 + rand(5), h = 4 + rand(5);
       const rx = 2 + rand(size - w - 4), ry = 2 + rand(size - h - 4);
       const overlap = rooms.some((r) => rx - 1 < r.x + r.w && rx + w + 1 > r.x && ry - 1 < r.y + r.h && ry + h + 1 > r.y);
       if (overlap) continue;
@@ -337,7 +366,7 @@ export function createDungeon(floor) {
     });
   } else {
     const mobPool = getMobsForFloor(floor);
-    const mobCount = 6 + Math.min(5, Math.floor(floor / 12));
+    const mobCount = 7 + Math.min(5, Math.floor(floor / 12));
 
     for (let i = 0; i < mobCount; i++) {
       const rm = rooms[1 + (i % Math.max(1, rooms.length - 1))] || endRoom;
@@ -371,7 +400,7 @@ export function createDungeon(floor) {
       });
     }
 
-    const chestCount = DROP_RATES.chestsPerFloorMin + rand(DROP_RATES.chestsPerFloorMax - DROP_RATES.chestsPerFloorMin + 1);
+    const chestCount = rollChestCountForFloor(floor);
     const candidateRooms = rooms.slice(1, -1).length ? rooms.slice(1, -1) : rooms.slice(1);
     for (let cIdx = 0; cIdx < chestCount && candidateRooms.length > 0; cIdx++) {
       const crm = candidateRooms[(cIdx * 2 + rand(candidateRooms.length)) % candidateRooms.length];
@@ -381,11 +410,7 @@ export function createDungeon(floor) {
       if ((cx === playerPos.x && cy === playerPos.y) || (cx === endRoom.cx && cy === endRoom.cy)) continue;
       if (chests.some((ch) => ch.x === cx && ch.y === cy)) continue;
 
-      const roll = Math.random();
-      const goldChance = 0.08 + Math.min(0.14, floor * 0.002);
-      const silverChance = goldChance + 0.30;
-      const tier = roll < goldChance ? 'gold' : roll < silverChance ? 'silver' : 'wood';
-
+      const tier = rollChestTierForFloor(floor);
       chests.push({
         id: `chest_${floor}_${cIdx}`,
         x: cx,
@@ -418,15 +443,17 @@ export function createDungeon(floor) {
       portal: { x: portalX, y: portalY, active: !isBoss && floor % 3 === 0 }
     },
     discovered: new Set(),
-    cooldowns: {},
+    cooldowns: state.dungeon?.cooldowns || {},
     bossDefeated: false,
-    zoomOut: false,
+    bossStunUntil: 0,
+    zoomOut: state.dungeon?.zoomOut || false,
     runGold: state.dungeon?.runGold || 0,
     runExp: state.dungeon?.runExp || 0,
     runKills: state.dungeon?.runKills || 0
   };
 
   revealAround(playerPos.x, playerPos.y);
+  resetAtbForNewFloor(isBrandNewRun);
 }
 
 // ==================== 地面掉落散開與寶箱開啟（15% 硬核掉金） ====================
@@ -585,7 +612,6 @@ export function pickupGroundDropsAt(x, y) {
         showToast(tx(`🎁 拾獲：${eq.name}`, `Looted: ${eq.name}`), 'loot');
         renderBelt();
 
-        // 若拾獲【傳說】或【5%特別字頭】神裝，自動發送全服廣播！
         if ((eq.rarity === 'gold' || eq.hasSpecialPrefix) && broadcastEvent) {
           broadcastEvent(`🟠 神裝降臨！在 ${d.floor}F 拾獲了 ${eq.name}！`);
         }
@@ -614,7 +640,6 @@ export function levelUp() {
     spawnPickupFx(state.dungeon?.player?.x || 0, state.dungeon?.player?.y || 0, '#fde047');
     log(tx(`🎉 升級！達到 LV ${p.level}（獲得 2 點自由配點）！`, `🎉 Level Up! LV ${p.level}!`), 'gold');
 
-    // 每升 5 級里程碑自動在全服留言板廣播！
     if (p.level % 5 === 0 && broadcastEvent) {
       broadcastEvent(`🎉 等級突破！升上了 LV.${p.level}！`);
     }
@@ -634,13 +659,19 @@ export function updateCooldowns() {
   }
 }
 
-export function dealDamage(enemy, dmg, label) {
+export function dealDamage(enemy, rawDmg, label) {
   const { state, tx, log, showToast, broadcastEvent } = hooks;
   const d = state.dungeon;
   const p = state.player.rpg;
 
+  // BOSS 破盾暈眩期間受傷 +25%
+  let dmg = rawDmg;
+  if (enemy.isBoss && d.bossStunUntil && performance.now() < d.bossStunUntil) {
+    dmg = Math.round(dmg * 1.25);
+  }
+
   enemy.hp -= dmg;
-  const isCrit = label.includes('爆擊');
+  const isCrit = label.includes('爆擊') || label.includes('破盾');
   floatText(enemy.x, enemy.y, `${isCrit ? 'CRIT ' : ''}-${dmg}`, isCrit ? 'crit' : 'damage');
   flashStage(isCrit ? 'crit' : 'hit');
   log(tx(`${label} 對 Lv.${enemy.level || d.floor} ${enemy.name || enemy.nameZh} 造成 ${dmg} 傷害！`, `${label} dealt ${dmg} to Lv.${enemy.level || d.floor} ${enemy.nameEn || enemy.name}!`), 'good');
@@ -672,16 +703,15 @@ export function dealDamage(enemy, dmg, label) {
     if (isBoss) {
       p.statsRecord.bossKills = (p.statsRecord.bossKills || 0) + 1;
       d.bossDefeated = true;
+      d.bossStunUntil = 0;
       d.tiles.stairs.active = true;
       d.tiles.portal.active = true;
 
-      // 判定是否為該角色「首次擊破此層 BOSS」
       if (!Array.isArray(p.clearedBossFloors)) p.clearedBossFloors = [];
       const firstTimeBoss = !p.clearedBossFloors.includes(d.floor) && d.floor > (p.highestClearedFloor || 0);
       if (!p.clearedBossFloors.includes(d.floor)) p.clearedBossFloors.push(d.floor);
 
       p.highestClearedFloor = Math.max(p.highestClearedFloor || 0, d.floor);
-      // 擊破 5F 自動解鎖 6F 出發點、擊破 10F 解鎖 11F 出發點！
       p.maxUnlockedFloor = Math.min(100, Math.max(p.maxUnlockedFloor || 1, d.floor + 1));
 
       if (firstTimeBoss && broadcastEvent) {
@@ -768,7 +798,10 @@ export function attackEnemy(enemy, isBoss, mageStyle = 'magic') {
     renderDungeon();
   };
 
-  if (isBoss || isCrit) {
+  // ATB 模式下取消普攻/爆擊彈窗，直接順暢結算爆擊！
+  if (state.atbMode) {
+    execHit(isCrit ? 1.55 : 1.0, isCrit ? '⚡爆擊' : '');
+  } else if (isBoss || isCrit) {
     askQuiz(
       'attack',
       () => execHit(isCrit ? 1.65 : 1.1, isCrit ? '⚡爆擊共鳴' : '精準共鳴'),
@@ -782,117 +815,136 @@ export function attackEnemy(enemy, isBoss, mageStyle = 'magic') {
 export function triggerActiveNormalAttack(preferredEnemy = null, forcedMageStyle = null) {
   const { state, tx, showToast } = hooks;
   if (!state.dungeon || !document.getElementById('modalLayer')?.classList.contains('hidden')) return;
-  const d = state.dungeon;
-  const p = state.player.rpg;
-  const job = p.job || 'WARRIOR';
 
-  let mageStyle = forcedMageStyle || state.mageAtkMode || 'magic';
-  const range = job === 'RANGER' ? 3 : (job === 'MAGE' ? (mageStyle === 'melee' ? 1 : 2) : 1);
+  performAtbAction('attack', () => {
+    const d = state.dungeon;
+    if (!d) return;
+    const p = state.player.rpg;
+    const job = p.job || 'WARRIOR';
 
-  let target = preferredEnemy;
-  if (target) {
-    const dist = Math.max(Math.abs(target.x - d.player.x), Math.abs(target.y - d.player.y));
-    if (dist > range) {
-      showToast(tx(`目標距離 ${dist} 格，超出目前射程（${range} 格）！`, `Target out of range (${range} tiles)!`), 'bad');
-      return;
-    }
-    if (dist > 1 && !hasLineOfSight(d.grid, d.player.x, d.player.y, target.x, target.y)) {
-      showToast(tx('視線被迷宮牆壁阻擋，無法遠程射擊！', 'Line of sight blocked by wall!'), 'bad');
-      return;
-    }
-  } else {
-    const inRange = d.enemies
-      .map((e) => ({ e, dist: Math.max(Math.abs(e.x - d.player.x), Math.abs(e.y - d.player.y)) }))
-      .filter((x) => x.dist <= range && (x.dist <= 1 || hasLineOfSight(d.grid, d.player.x, d.player.y, x.e.x, x.e.y)))
-      .sort((a, b) => a.dist - b.dist || a.e.hp - b.e.hp);
-    if (!inRange.length) {
-      showToast(tx(`射程（${range} 格）內沒有可攻擊的怪物！`, `No enemy within ${range}-tile range!`), 'bad');
-      return;
-    }
-    target = inRange[0].e;
-  }
+    let mageStyle = forcedMageStyle || state.mageAtkMode || 'magic';
+    const range = job === 'RANGER' ? 3 : (job === 'MAGE' ? (mageStyle === 'melee' ? 1 : 2) : 1);
 
-  if (job === 'MAGE' && mageStyle === 'magic') {
-    const mpCost = getMageBasicMpCost();
-    if ((p.mp ?? 0) < mpCost) {
+    let target = preferredEnemy;
+    if (target) {
       const dist = Math.max(Math.abs(target.x - d.player.x), Math.abs(target.y - d.player.y));
-      if (dist <= 1) {
-        showToast(tx(`MP 不足(${mpCost} MP)，自動改用法杖近攻(0 MP)！`, 'Low MP! Switched to melee staff!'), 'bad');
-        mageStyle = 'melee';
-      } else {
-        showToast(tx(`MP 不足（魔彈普攻需 ${mpCost} MP）！可拉近至 1 格按 G 用近攻或飲藍水。`, `Need ${mpCost} MP for Magic Bolt!`), 'bad');
+      if (dist > range) {
+        showToast(tx(`目標距離 ${dist} 格，超出目前射程（${range} 格）！`, `Target out of range (${range} tiles)!`), 'bad');
         return;
       }
+      if (dist > 1 && !hasLineOfSight(d.grid, d.player.x, d.player.y, target.x, target.y)) {
+        showToast(tx('視線被迷宮牆壁阻擋，無法遠程射擊！', 'Line of sight blocked by wall!'), 'bad');
+        return;
+      }
+    } else {
+      const inRange = d.enemies
+        .map((e) => ({ e, dist: Math.max(Math.abs(e.x - d.player.x), Math.abs(e.y - d.player.y)) }))
+        .filter((x) => x.dist <= range && (x.dist <= 1 || hasLineOfSight(d.grid, d.player.x, d.player.y, x.e.x, x.e.y)))
+        .sort((a, b) => a.dist - b.dist || a.e.hp - b.e.hp);
+      if (!inRange.length) {
+        showToast(tx(`射程（${range} 格）內沒有可攻擊的怪物！`, `No enemy within ${range}-tile range!`), 'bad');
+        return;
+      }
+      target = inRange[0].e;
     }
-  }
 
-  attackEnemy(target, !!target.isBoss || d.floor % 5 === 0, mageStyle);
+    if (job === 'MAGE' && mageStyle === 'magic') {
+      const mpCost = getMageBasicMpCost();
+      if ((p.mp ?? 0) < mpCost) {
+        const dist = Math.max(Math.abs(target.x - d.player.x), Math.abs(target.y - d.player.y));
+        if (dist <= 1) {
+          showToast(tx(`MP 不足(${mpCost} MP)，自動改用法杖近攻(0 MP)！`, 'Low MP! Switched to melee staff!'), 'bad');
+          mageStyle = 'melee';
+        } else {
+          showToast(tx(`MP 不足（魔彈普攻需 ${mpCost} MP）！可拉近至 1 格按 G 用近攻或飲藍水。`, `Need ${mpCost} MP for Magic Bolt!`), 'bad');
+          return;
+        }
+      }
+    }
+
+    attackEnemy(target, !!target.isBoss || d.floor % 5 === 0, mageStyle);
+  });
 }
 
 export function useSkill(skillId) {
   const { state, tx, log, showToast, askQuiz, renderAll, renderDungeon } = hooks;
   if (!state.dungeon || !document.getElementById('modalLayer')?.classList.contains('hidden')) return;
-  const job = state.player.rpg.job;
-  const skill = (SKILLS[job] || []).find((s) => s[0] === skillId);
-  if (!skill) return;
-  const cd = state.dungeon.cooldowns[skillId] || 0;
-  if (cd > 0) { showToast(tx('技能冷卻中', 'Skill on cooldown'), 'bad'); return; }
-  if ((state.player.rpg.mp ?? 0) < skill[4]) { showToast(tx('MP 不足！', 'Not enough MP!'), 'bad'); return; }
 
-  const runSkill = (fullPower) => {
-    const st = stats();
-    const p = state.player.rpg;
-    p.mp -= skill[4];
-    state.dungeon.cooldowns[skillId] = skillId.endsWith('_7') ? 5 : 3;
+  performAtbAction('skill', () => {
+    const job = state.player.rpg.job;
+    const skill = (SKILLS[job] || []).find((s) => s[0] === skillId);
+    if (!skill) return;
+    const cd = state.dungeon.cooldowns[skillId] || 0;
+    if (cd > 0) { showToast(tx('技能冷卻中', 'Skill on cooldown'), 'bad'); return; }
+    if ((state.player.rpg.mp ?? 0) < skill[4]) { showToast(tx('MP 不足！', 'Not enough MP!'), 'bad'); return; }
 
-    if (skill[5] === 0) {
-      if (skillId === 'm_2') {
-        const heal = Math.floor(st.maxHp * (fullPower ? 0.42 : 0.16) * (1 + (p.talents?.A1 || 0) * 0.25));
-        p.hp = Math.min(st.maxHp, p.hp + heal);
-        floatText(state.dungeon.player.x, state.dungeon.player.y, `+${heal}`, 'heal');
-        log(tx(`${skill[1]} 回復了 ${heal} HP！`, `Restored ${heal} HP!`), 'good');
-      } else {
-        const shMult = 1 + (p.job === 'WARRIOR' && p.talents?.A1 ? p.talents.A1 * 0.20 : 0);
-        p.shield = Math.floor(st.maxHp * (fullPower ? 0.32 : 0.14) * shMult);
-        log(tx(`${skill[1]} 展開了 ${p.shield} 點護盾！`, `Shield +${p.shield}!`), 'good');
-      }
-    } else {
+    // 先檢查射程內是否有目標（避免無怪時白白消耗能量珠或 MP）
+    if (skill[5] !== 0) {
       const range = job === 'WARRIOR' ? (skillId === 'w_7' ? 3 : 2) : (job === 'MAGE' ? 3 : 4);
-      const targets = state.dungeon.enemies.filter((e) => Math.abs(e.x - state.dungeon.player.x) <= range && Math.abs(e.y - state.dungeon.player.y) <= range);
-      if (!targets.length && state.dungeon.enemies.length) {
+      const preTargets = state.dungeon.enemies.filter((e) => Math.abs(e.x - state.dungeon.player.x) <= range && Math.abs(e.y - state.dungeon.player.y) <= range);
+      if (!preTargets.length && state.dungeon.enemies.length) {
         showToast(tx('技能射程內沒有敵人！', 'No enemy in range!'), 'bad');
-        p.mp += skill[4];
-        state.dungeon.cooldowns[skillId] = 0;
-        renderAll();
         return;
       }
-      const lvBonus = p.level >= 75 ? 1.3 : p.level >= 45 ? 1.15 : 1.0;
-      const rSkillMult = 1 + (job === 'RANGER' && p.talents?.A1 ? p.talents.A1 * 0.12 : 0);
-      const mult = (skill[5] / 100) * lvBonus * rSkillMult * (fullPower ? 1.0 : 0.48);
-      const base = job === 'MAGE' ? st.magAtk : st.phyAtk;
-      const maxTargets = ['w_3', 'w_7', 'r_3', 'r_4', 'r_6', 'm_1', 'm_3', 'm_4', 'm_7'].includes(skillId) ? 5 : 1;
-
-      targets.slice(0, maxTargets).forEach((e) => {
-        if (job !== 'WARRIOR') {
-          spawnProjectileFx(state.dungeon.player.x, state.dungeon.player.y, e.x, e.y, job === 'RANGER' ? 'arrow' : 'magic');
-        }
-        const dmg = Math.max(1, Math.floor(base * mult));
-        dealDamage(e, dmg, skill[1]);
-        if (skillId === 'w_4' && fullPower) p.hp = Math.min(st.maxHp, p.hp + Math.floor(dmg * 0.3));
-      });
     }
-    enemyTurn();
-    renderAll();
-    renderDungeon();
-  };
 
-  askQuiz('skill', () => runSkill(true), () => runSkill(false));
+    const runSkill = (fullPower) => {
+      const st = stats();
+      const p = state.player.rpg;
+      p.mp -= skill[4];
+      state.dungeon.cooldowns[skillId] = skillId.endsWith('_7') ? 5 : 3;
+
+      if (skill[5] === 0) {
+        if (skillId === 'm_2') {
+          const heal = Math.floor(st.maxHp * (fullPower ? 0.42 : 0.16) * (1 + (p.talents?.A1 || 0) * 0.25));
+          p.hp = Math.min(st.maxHp, p.hp + heal);
+          floatText(state.dungeon.player.x, state.dungeon.player.y, `+${heal}`, 'heal');
+          log(tx(`${skill[1]}${fullPower ? '【⚡共鳴滿力】' : ''}回復了 ${heal} HP！`, `Restored ${heal} HP!`), 'good');
+        } else {
+          const shMult = 1 + (p.job === 'WARRIOR' && p.talents?.A1 ? p.talents.A1 * 0.20 : 0);
+          p.shield = Math.floor(st.maxHp * (fullPower ? 0.32 : 0.14) * shMult);
+          log(tx(`${skill[1]}${fullPower ? '【⚡共鳴滿力】' : ''}展開了 ${p.shield} 點護盾！`, `Shield +${p.shield}!`), 'good');
+        }
+      } else {
+        const range = job === 'WARRIOR' ? (skillId === 'w_7' ? 3 : 2) : (job === 'MAGE' ? 3 : 4);
+        const targets = state.dungeon.enemies.filter((e) => Math.abs(e.x - state.dungeon.player.x) <= range && Math.abs(e.y - state.dungeon.player.y) <= range);
+        const lvBonus = p.level >= 75 ? 1.3 : p.level >= 45 ? 1.15 : 1.0;
+        const rSkillMult = 1 + (job === 'RANGER' && p.talents?.A1 ? p.talents.A1 * 0.12 : 0);
+        const mult = (skill[5] / 100) * lvBonus * rSkillMult * (fullPower ? 1.0 : 0.52);
+        const base = job === 'MAGE' ? st.magAtk : st.phyAtk;
+        const maxTargets = ['w_3', 'w_7', 'r_3', 'r_4', 'r_6', 'm_1', 'm_3', 'm_4', 'm_7'].includes(skillId) ? 5 : 1;
+
+        const skillLabel = fullPower ? `⚡${skill[1]}・滿力` : skill[1];
+        targets.slice(0, maxTargets).forEach((e) => {
+          if (job !== 'WARRIOR') {
+            spawnProjectileFx(state.dungeon.player.x, state.dungeon.player.y, e.x, e.y, job === 'RANGER' ? 'arrow' : 'magic');
+          }
+          const dmg = Math.max(1, Math.floor(base * mult));
+          dealDamage(e, dmg, skillLabel);
+          if (skillId === 'w_4' && fullPower) p.hp = Math.min(st.maxHp, p.hp + Math.floor(dmg * 0.3));
+        });
+      }
+      enemyTurn();
+      renderAll();
+      renderDungeon();
+    };
+
+    if (state.atbMode) {
+      const hasOrb = consumeResonanceOrb();
+      runSkill(hasOrb);
+    } else {
+      askQuiz('skill', () => runSkill(true), () => runSkill(false));
+    }
+  });
 }
 
-export function enemyTurn() {
+export function enemyTurn(fromAtbTick = false) {
+  if (hooks?.state?.atbMode && !fromAtbTick) return;
   const { state, tx, log, settleRun } = hooks;
   const d = state.dungeon;
   if (!d) return;
+  if (d.bossStunUntil && performance.now() < d.bossStunUntil) return;
+
   const st = stats();
   const p = state.player.rpg;
 
@@ -948,55 +1000,59 @@ export function move(dir) {
   if (!state.dungeon || !document.getElementById('modalLayer')?.classList.contains('hidden')) return;
   const delta = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0], wait: [0, 0] }[dir];
   if (!delta) return;
-  const d = state.dungeon;
-  const nx = d.player.x + delta[0], ny = d.player.y + delta[1];
 
-  const enemy = d.enemies.find((e) => e.x === nx && e.y === ny);
-  if (enemy && dir !== 'wait') {
-    triggerActiveNormalAttack(enemy, state.player.rpg.job === 'MAGE' ? state.mageAtkMode : null);
-    return;
-  }
+  performAtbAction(dir === 'wait' ? 'wait' : 'move', () => {
+    const d = state.dungeon;
+    if (!d) return;
+    const nx = d.player.x + delta[0], ny = d.player.y + delta[1];
 
-  const closedChest = d.chests.find((c) => !c.opened && c.x === nx && c.y === ny);
-  if (closedChest && dir !== 'wait') {
-    openChest(closedChest);
-    updateCooldowns();
-    enemyTurn();
-    renderAll();
-    renderDungeon();
-    return;
-  }
-
-  if (dir !== 'wait' && d.grid[ny]?.[nx] !== 1) return;
-
-  if (dir !== 'wait') {
-    d.player.x = nx;
-    d.player.y = ny;
-    revealAround(nx, ny);
-    pickupGroundDropsAt(nx, ny);
-
-    if (d.tiles.portal.active && nx === d.tiles.portal.x && ny === d.tiles.portal.y) {
-      openConfirm(
-        tx('💠 回城傳送陣', 'Return Gate'),
-        tx('確定全額結算本趟金幣、經驗與腰帶戰利品並安全回城存檔？', 'Settle all gold, EXP and loot and return to town?'),
-        () => settleRun(false)
-      );
-      renderDungeon();
+    const enemy = d.enemies.find((e) => e.x === nx && e.y === ny);
+    if (enemy && dir !== 'wait') {
+      triggerActiveNormalAttack(enemy, state.player.rpg.job === 'MAGE' ? state.mageAtkMode : null);
       return;
     }
-    if (d.tiles.stairs.active && nx === d.tiles.stairs.x && ny === d.tiles.stairs.y) {
-      if (d.floor >= 100) { winRun(); return; }
-      createDungeon(d.floor + 1);
+
+    const closedChest = d.chests.find((c) => !c.opened && c.x === nx && c.y === ny);
+    if (closedChest && dir !== 'wait') {
+      openChest(closedChest);
+      updateCooldowns();
+      enemyTurn();
       renderAll();
       renderDungeon();
       return;
     }
-  } else {
-    pickupGroundDropsAt(d.player.x, d.player.y);
-  }
 
-  updateCooldowns();
-  enemyTurn();
-  renderAll();
-  renderDungeon();
+    if (dir !== 'wait' && d.grid[ny]?.[nx] !== 1) return;
+
+    if (dir !== 'wait') {
+      d.player.x = nx;
+      d.player.y = ny;
+      revealAround(nx, ny);
+      pickupGroundDropsAt(nx, ny);
+
+      if (d.tiles.portal.active && nx === d.tiles.portal.x && ny === d.tiles.portal.y) {
+        openConfirm(
+          tx('💠 回城傳送陣', 'Return Gate'),
+          tx('確定全額結算本趟金幣、經驗與腰帶戰利品並安全回城存檔？', 'Settle all gold, EXP and loot and return to town?'),
+          () => settleRun(false)
+        );
+        renderDungeon();
+        return;
+      }
+      if (d.tiles.stairs.active && nx === d.tiles.stairs.x && ny === d.tiles.stairs.y) {
+        if (d.floor >= 100) { winRun(); return; }
+        createDungeon(d.floor + 1);
+        renderAll();
+        renderDungeon();
+        return;
+      }
+    } else {
+      pickupGroundDropsAt(d.player.x, d.player.y);
+    }
+
+    updateCooldowns();
+    enemyTurn();
+    renderAll();
+    renderDungeon();
+  });
 }
