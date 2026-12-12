@@ -1,4 +1,4 @@
-// src/atbBattle.js — 2倍極速戰鬥 ＋ 非戰鬥0.24秒流暢跑圖(兼容多人) ＋ 稀有怪再生警報 ＋ BOSS反擊破盾
+// src/atbBattle.js — 2倍極速戰鬥 ＋ 非戰鬥0.24秒流暢跑圖(兼容多人) ＋ 稀有怪再生警報 ＋ 三階充能飛行特效連動 ＋ BOSS反擊破盾
 import { BOSSES, getMobsForFloor } from './gameData.js';
 import {
   DUNGEON_MAP_CONFIG, SPEED_CONFIG, BALANCE_CONFIG,
@@ -63,7 +63,7 @@ function isDungeonActive() {
   return Boolean(hooks?.state?.dungeon && dv && !dv.classList.contains('hidden'));
 }
 
-// 免改 app.js：呼叫原生 askQuiz 後自動注入「反擊 BOSS / 充能答題」標題與自訂秒數
+// 免改 app.js：呼叫原生 askQuiz 後自動注入「反擊BOSS / 充能答題」標題與自訂秒數
 function openAtbQuiz(kind, onCorrect, onWrong, { titleLabel = '', durationMs = 12000 } = {}) {
   if (!hooks?.askQuiz) return;
   hooks.askQuiz(kind, onCorrect, onWrong);
@@ -151,13 +151,15 @@ export function resetAtbForNewFloor(isNewRun = false) {
   }
 }
 
+// 回傳消耗前的能量珠階數：0 = 無珠, 1 = 翠綠(1.25x), 2 = 紫電(1.50x), 3 = 金紅極限(1.85x + CD-1)
 export function consumeResonanceOrb() {
   if (atbState.orbs > 0) {
+    const tierUsed = atbState.orbs;
     atbState.orbs--;
     hooks?.onHudUpdate?.();
-    return true;
+    return tierUsed;
   }
-  return false;
+  return 0;
 }
 
 export function triggerChargeOrbQuiz() {
@@ -166,7 +168,7 @@ export function triggerChargeOrbQuiz() {
   const now = performance.now();
 
   if (atbState.orbs >= MAX_ORBS) {
-    showToast(tx('⚛️ 理科能量珠已儲滿 (3/3)！直接施放技能即可！', 'Resonance Orbs full (3/3)!'), 'good');
+    showToast(tx('👑 理科能量珠已達三階極限 (3/3｜技能 1.85x + CD-1)！直接施放技能即可！', 'Resonance Orbs MAX (3/3 | 1.85x DMG)!'), 'good');
     return;
   }
   if (now < atbState.chargeCooldownUntil) {
@@ -179,11 +181,29 @@ export function triggerChargeOrbQuiz() {
     'charge',
     () => {
       atbState.orbs = Math.min(MAX_ORBS, atbState.orbs + 1);
+      const tierLabel = atbState.orbs === 3
+        ? '👑三階極限 ×1.85'
+        : atbState.orbs === 2
+          ? '🔥二階超載 ×1.50'
+          : '⚡一階共鳴 ×1.25';
+      const tierColor = atbState.orbs === 3 ? '#fde047' : atbState.orbs === 2 ? '#e879f9' : '#34d399';
       const px = state.dungeon?.player?.x || 0;
       const py = state.dungeon?.player?.y || 0;
-      floatText(px, py, `⚛️ 能量珠 ${atbState.orbs}/${MAX_ORBS}`, 'heal', '#c084fc');
-      log(tx(`⚡ 充能成功！獲得 1 粒理科能量珠（目前 ${atbState.orbs}/${MAX_ORBS}）！`, `Charged 1 Orb (${atbState.orbs}/${MAX_ORBS})!`), 'gold');
+
+      floatText(px, py, `⚛️ ${tierLabel}`, 'crit', tierColor);
+      log(tx(
+        `⚡ 充能成功！能量注入技能槽 ➔【${tierLabel}】（目前 ${atbState.orbs}/${MAX_ORBS} 珠）！`,
+        `Charged Orb (${atbState.orbs}/${MAX_ORBS} -> ${tierLabel})!`
+      ), 'gold');
+
       hooks.onHudUpdate?.();
+
+      // 觸發由角色飛向右下角技能格的能量流光特效
+      requestAnimationFrame(() => {
+        window.dispatchEvent(new CustomEvent('hoyu:charge-orb-success', {
+          detail: { orbs: atbState.orbs }
+        }));
+      });
     },
     () => {
       atbState.chargeCooldownUntil = performance.now() + WRONG_CHARGE_CD_MS;
@@ -346,8 +366,8 @@ function triggerBossUltimateCounter() {
       if (boss.hp > 0) {
         dealDamage(boss, counterDmg, tx('⚡破盾反擊', '⚡Shield Break'));
       }
-      floatText(boss.x, boss.y, tx('💫 破盾暈眩 5秒！', '💫 STUNNED 5s!'), 'crit', '#fde047');
-      log(tx(`🛡️ 反擊成功！完美破解【${gimmickName}】，${bossName} 陷入 5 秒暈眩（期間受傷 +25%）！`, `🛡️ Countered [${gimmickName}]! Boss stunned for 5s!`), 'gold');
+      floatText(boss.x, boss.y, tx('💫 破盾暈眩5秒！', '💫 STUNNED 5s!'), 'crit', '#fde047');
+      log(tx(`🛡️ 反擊成功！完美破解【${gimmickName}】，${bossName} 陷入 5 秒暈眩（期間受傷+25%）！`, `🛡️ Countered [${gimmickName}]! Boss stunned for 5s!`), 'gold');
       showToast(tx('⚡ 破盾成功！BOSS 暈眩 5 秒任打！', '⚡ Boss Stunned for 5s! Attack now!'), 'good');
       renderAll();
       renderDungeon();
