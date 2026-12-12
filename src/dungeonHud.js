@@ -1,5 +1,6 @@
-// src/dungeonHud.js — 免改 app.js / index.html 自動掛載版：iPad / 摺機全畫面懸浮 HUD
+// src/dungeonHud.js — 修正完整版：正確掛載至 #dungeonView ＋ 受擊紅霧震屏回饋 ＋ 右側地圖/道具/配點/裝備欄
 import { SKILLS } from './gameData.js';
+import { toggleMiniMapOverlay } from './visualEngine.js';
 import { atbState } from './atbBattle.js';
 
 let hudRefs = null;
@@ -23,16 +24,45 @@ function ensureHudStylesheet() {
   const link = document.createElement('link');
   link.id = 'hoyuHudOverlayCss';
   link.rel = 'stylesheet';
-  link.href = './src/hudOverlay.css';
+  link.href = `./src/hudOverlay.css?v=${Date.now()}`;
   document.head.appendChild(link);
+}
+
+// 玩家受擊視覺回饋：邊緣鮮紅血霧 ＋ 鏡頭物理震動 ＋ 狀態膠囊閃紅
+export function triggerPlayerHitFeedback(isHeavy = false, isShield = false) {
+  const vig = document.getElementById('hudDamageVignette');
+  const stage = document.querySelector('#dungeonView .dungeon-stage');
+  const pill = document.getElementById('hudStatusPillBtn');
+
+  if (vig) {
+    vig.classList.remove('active-blood', 'active-heavy', 'active-shield');
+    void vig.offsetWidth;
+    vig.classList.add(isShield ? 'active-shield' : (isHeavy ? 'active-heavy' : 'active-blood'));
+  }
+
+  if (stage && !isShield) {
+    stage.classList.remove('player-hurt-shake', 'player-heavy-shake');
+    void stage.offsetWidth;
+    stage.classList.add(isHeavy ? 'player-heavy-shake' : 'player-hurt-shake');
+  }
+
+  if (pill && !isShield) {
+    pill.classList.add('pill-hurt-flash');
+    setTimeout(() => pill.classList.remove('pill-hurt-flash'), 320);
+  }
 }
 
 function mountDungeonHudDom() {
   if (mounted) return;
+  const layout = document.getElementById('dungeonView');
   const stage = document.querySelector('#dungeonView .dungeon-stage');
-  const layout = document.querySelector('#dungeonView .dungeon-layout');
-  if (!stage || !layout) return;
+  if (!layout || !stage) return;
   mounted = true;
+
+  // 0. 受擊全屏邊緣紅光血霧層
+  const vignette = document.createElement('div');
+  vignette.id = 'hudDamageVignette';
+  stage.appendChild(vignette);
 
   // 1. 左上角：收合式 HP/MP/EXP/能量珠 狀態膠囊（預留 3 人隊友位）
   const topCapsule = document.createElement('div');
@@ -40,7 +70,7 @@ function mountDungeonHudDom() {
   topCapsule.innerHTML = `
     <button type="button" id="hudStatusPillBtn" class="hud-glass-pill" title="點擊展開/收起詳細狀態">
       <span id="hudPillJob">⚔️</span>
-      <span id="hudPillLv" class="hud-pill-lv">LV.1</span>
+      <span id="hudPillLv" class="hud-pill-lv">1F・LV.1</span>
       <span class="hud-mini-bar hp"><i id="hudPillHpFill"></i><em id="hudPillHpTxt">100%</em></span>
       <span class="hud-mini-bar mp"><i id="hudPillMpFill"></i><em id="hudPillMpTxt">100%</em></span>
       <span id="hudPillOrbs" class="hud-pill-orbs">⚛️ ●○○</span>
@@ -57,7 +87,7 @@ function mountDungeonHudDom() {
   `;
   stage.appendChild(topCapsule);
 
-  // 2. 下方：FF7 ATB 條 ＋ 半透明雙姆指 Gamepad
+  // 2. 畫面下方：FF7 ATB 條 ＋ 半透明雙姆指 Gamepad
   const gamepad = document.createElement('div');
   gamepad.id = 'hudGamepadOverlay';
   gamepad.innerHTML = `
@@ -65,11 +95,11 @@ function mountDungeonHudDom() {
 
     <div class="hud-atb-center">
       <div class="hud-atb-header">
-        <span id="hudAtbLabel">⚡ ATB 蓄力中</span>
+        <span id="hudAtbLabel">⚡ 行動就緒 READY!</span>
         <span id="hudAtbOrbsLabel">⚛️ ●○○</span>
       </div>
       <div class="hud-atb-track" id="hudAtbTrack">
-        <div class="hud-atb-fill" id="hudAtbFill"></div>
+        <div class="hud-atb-fill ready" id="hudAtbFill"></div>
       </div>
     </div>
 
@@ -100,7 +130,7 @@ function mountDungeonHudDom() {
   `;
   stage.appendChild(gamepad);
 
-  // 3. 右方小直行（62px 工具列：道具、配點、裝備、戰報、視角、撤退）
+  // 3. 右方小直行（64px 工具列：道具、配點、裝備、地圖、視角、戰報、回城）
   const rightDock = document.createElement('aside');
   rightDock.id = 'hudRightMiniDock';
   rightDock.innerHTML = `
@@ -113,19 +143,22 @@ function mountDungeonHudDom() {
     <button type="button" class="dock-btn" data-dock="equip">
       <i>🛡️</i><span>裝備</span>
     </button>
-    <button type="button" class="dock-btn" data-dock="log">
-      <i>📜</i><span>戰報</span>
+    <button type="button" class="dock-btn" data-dock="minimap">
+      <i>🗺️</i><span>地圖</span>
     </button>
     <button type="button" class="dock-btn" data-dock="zoom">
       <i>🔍</i><span>視角</span>
     </button>
+    <button type="button" class="dock-btn" data-dock="log">
+      <i>📜</i><span>戰報</span>
+    </button>
     <button type="button" class="dock-btn danger" data-dock="retreat">
-      <i>🚪</i><span>撤退</span>
+      <i>🚪</i><span>回城</span>
     </button>
   `;
   layout.appendChild(rightDock);
 
-  // 浮動腰帶與戰報抽屜（直接承載原本的 #beltSlots 與 #battleLog）
+  // 浮動道具腰帶與戰報抽屜（直接承載原本的 #beltSlots 與 #battleLog）
   const drawer = document.createElement('div');
   drawer.id = 'hudFloatingDrawer';
   drawer.className = 'hud-floating-drawer hidden';
@@ -179,7 +212,6 @@ function bindHudEvents() {
 
   document.getElementById('hudDrawerCloseBtn')?.addEventListener('click', () => toggleDrawer(null));
 
-  // 點擊腰帶格子彈出確認窗時，自動收起抽屜保持畫面清爽
   document.getElementById('hudBeltHost')?.addEventListener('click', (e) => {
     if (e.target.closest('[data-belt-idx]')) {
       toggleDrawer(null);
@@ -223,6 +255,7 @@ function bindHudEvents() {
     const action = btn.dataset.dock;
     if (action === 'belt') toggleDrawer('belt');
     else if (action === 'log') toggleDrawer('log');
+    else if (action === 'minimap') toggleMiniMapOverlay();
     else if (action === 'stat') document.getElementById('quickStat')?.click();
     else if (action === 'equip') document.getElementById('quickEquip')?.click();
     else if (action === 'zoom') {
@@ -340,7 +373,6 @@ export function updateDungeonHudFrame(now) {
     return;
   }
 
-  // 自動偵測玩家血量、MP、腰帶、配點或冷卻變化，免改 app.js 自動同步按鈕！
   const p = hudRefs.state.player?.rpg;
   const d = hudRefs.state.dungeon;
   if (p && d) {
