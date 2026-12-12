@@ -1,4 +1,4 @@
-// src/dungeonLogic.js — 每層回城陣修復 ＋ 陡峭化怪物曲線 ＋ 變異稀有怪(WARNING警報/5倍掉寶) ＋ ATB極速連動
+// src/dungeonLogic.js — 每層回城陣修復 ＋ 陡峭化怪物曲線 ＋ 變異稀有怪(零掉幀WARNING警報/5倍掉寶) ＋ 三階充能技能倍率 ＋ ATB極速連動
 import {
   VIEWPORT_CONFIG, DROP_RATES, RARITY_TIERS, BASE_EQUIP_MATERIALS, SPECIAL_PREFIXES,
   CHEST_TIERS, BOSSES, SKILLS, ITEMS, EQUIP_ICON, getMobsForFloor
@@ -25,41 +25,42 @@ let hurtSideToggle = 1;
 let rareStyleInjected = false;
 let rareWarningTimer = null;
 
+// 純 GPU transform + opacity 動畫（移除逐幀 box-shadow 與 backdrop-filter，徹底解決行路卡頓與按鈕消失）
 function ensureRareWarningStyle() {
   if (rareStyleInjected) return;
   rareStyleInjected = true;
   const st = document.createElement('style');
   st.textContent = `
     @keyframes rareWarnPulse {
-      0%, 100% { transform: translate(-50%, 0) scale(1); box-shadow: 0 0 24px rgba(244,63,94,0.85), inset 0 0 18px rgba(251,191,36,0.45); }
-      50% { transform: translate(-50%, 0) scale(1.03); box-shadow: 0 0 40px rgba(251,191,36,0.95), inset 0 0 26px rgba(244,63,94,0.65); }
+      0%, 100% { transform: translate3d(-50%, 0, 0) scale(1); opacity: 0.94; }
+      50% { transform: translate3d(-50%, 0, 0) scale(1.03); opacity: 1; }
     }
     #rareMonsterWarningBanner {
       position: absolute;
-      top: 58px;
+      top: 10px;
       left: 50%;
-      transform: translateX(-50%);
-      z-index: 48;
-      width: min(92%, 520px);
-      padding: 10px 16px;
+      transform: translate3d(-50%, 0, 0);
+      z-index: 32;
+      width: min(92%, 500px);
+      padding: 9px 14px;
       border-radius: 10px;
       background: linear-gradient(135deg, rgba(69, 10, 26, 0.96), rgba(30, 11, 54, 0.96));
       border: 2px solid #fbbf24;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.75);
       color: #fef08a;
       text-align: center;
       pointer-events: none;
+      will-change: transform, opacity;
       animation: rareWarnPulse 0.65s ease-in-out infinite;
-      backdrop-filter: blur(6px);
     }
     #rareMonsterWarningBanner .rw-title {
-      font-size: 14px;
+      font-size: 13.5px;
       font-weight: 900;
-      letter-spacing: 1px;
+      letter-spacing: 0.8px;
       color: #fda4af;
-      text-shadow: 0 0 8px rgba(244,63,94,0.9);
     }
     #rareMonsterWarningBanner .rw-sub {
-      font-size: 12px;
+      font-size: 11.5px;
       font-weight: 700;
       color: #fde047;
       margin-top: 3px;
@@ -68,7 +69,7 @@ function ensureRareWarningStyle() {
   document.head.appendChild(st);
 }
 
-// 觸發變異稀有怪出場紅金閃爍 POPUP WARNING 橫幅 ＋ 震屏與戰報
+// 觸發變異稀有怪出場紅金閃爍 POPUP WARNING 橫幅 ＋ 畫布微震與戰報（掛載於 #hudCanvasWrap 內，不干擾外層按鈕圖層）
 export function triggerRareMonsterWarning(rareEnemy) {
   if (!rareEnemy || !hooks) return;
   ensureRareWarningStyle();
@@ -77,16 +78,20 @@ export function triggerRareMonsterWarning(rareEnemy) {
   const mName = tx(rareEnemy.nameZh || rareEnemy.name, rareEnemy.nameEn || rareEnemy.name);
   const multTxt = rareEnemy.rareMult ? `${rareEnemy.rareMult}x` : '3~5x';
 
-  flashStage('crit');
   triggerPlayerHitFeedback(true, false);
 
-  const stage = document.querySelector('#dungeonView .dungeon-stage') || document.body;
+  const host = document.getElementById('hudCanvasWrap')
+    || document.querySelector('#dungeonView .dungeon-stage')
+    || document.body;
   let banner = document.getElementById('rareMonsterWarningBanner');
   if (!banner) {
     banner = document.createElement('div');
     banner.id = 'rareMonsterWarningBanner';
-    stage.appendChild(banner);
   }
+  if (banner.parentElement !== host) {
+    host.appendChild(banner);
+  }
+
   banner.innerHTML = `
     <div class="rw-title">⚠️ WARNING：高能量變異稀有怪出沒！</div>
     <div class="rw-sub">🌟 Lv.${rareEnemy.level}【${mName}】現身 ${fl}F（戰力 ${multTxt}｜擊殺 5 倍金幣＆高階秘寶）</div>
@@ -95,7 +100,7 @@ export function triggerRareMonsterWarning(rareEnemy) {
   if (rareWarningTimer) clearTimeout(rareWarningTimer);
   rareWarningTimer = setTimeout(() => {
     banner?.remove();
-  }, 4600);
+  }, 4200);
 
   showToast?.(tx(`⚠️ 警告！本層出現變異稀有怪【${mName}】！`, `⚠️ RARE MONSTER [${mName}] appeared!`), 'loot');
   log?.(tx(
@@ -350,7 +355,7 @@ export function floatText(x, y, text, kind = 'damage', customColor = null) {
     spawnDeathBurstFx(d.player.x, d.player.y, '#ff1e42', true);
   }
 
-  let finalKind = isBossUltHit ? 'player-hurt' : kind;
+  const finalKind = isBossUltHit ? 'player-hurt' : kind;
   const el = document.createElement('div');
   el.className = `float-number ${finalKind}`;
   el.textContent = text;
@@ -387,12 +392,25 @@ export function floatText(x, y, text, kind = 'damage', customColor = null) {
   setTimeout(() => el.remove(), 960);
 }
 
+// 防止對 .dungeon-stage 永久殘留 filter / transform class
 export function flashStage(kind = 'hit') {
+  if (hooks?.state?.atbMode) {
+    if (kind === 'hit' || kind === 'crit') {
+      const vig = document.getElementById('hudDamageVignette');
+      if (vig) {
+        vig.classList.remove('active-blood', 'active-heavy', 'active-shield');
+        void vig.offsetWidth;
+        vig.classList.add(kind === 'crit' ? 'active-heavy' : 'active-blood');
+      }
+    }
+    return;
+  }
   const el = document.querySelector('.dungeon-stage');
   if (!el) return;
   el.classList.remove('flash-hit', 'flash-crit', 'flash-loot');
   void el.offsetWidth;
   el.classList.add(`flash-${kind}`);
+  setTimeout(() => el.classList.remove('flash-hit', 'flash-crit', 'flash-loot'), 460);
 }
 
 export function revealAround(x, y) {
@@ -574,7 +592,7 @@ export function createDungeon(floor) {
     groundDrops,
     tiles: {
       stairs: { x: isBoss ? Math.floor(size / 2) : endRoom.cx, y: isBoss ? 3 : endRoom.cy, active: !isBoss },
-      // 修復：普通層每層必出回城魔法陣；BOSS 層於擊敗 BOSS 後開啟
+      // 普通層每層必出回城魔法陣；BOSS 層於擊敗 BOSS 後開啟
       portal: { x: portalX, y: portalY, active: !isBoss && BALANCE_CONFIG.portalEveryNormalFloor !== false }
     },
     discovered: new Set(),
@@ -806,7 +824,7 @@ export function dealDamage(enemy, rawDmg, label) {
   }
 
   enemy.hp -= dmg;
-  const isCrit = label.includes('爆擊') || label.includes('破盾');
+  const isCrit = label.includes('爆擊') || label.includes('破盾') || label.includes('極限') || label.includes('超載');
   floatText(enemy.x, enemy.y, `${isCrit ? '💥 ' : ''}-${dmg}`, isCrit ? 'crit' : 'damage');
   flashStage(isCrit ? 'crit' : 'hit');
   log(tx(`${label} 對 Lv.${enemy.level || d.floor} ${enemy.name || enemy.nameZh} 造成 ${dmg} 傷害！`, `${label} dealt ${dmg} to Lv.${enemy.level || d.floor} ${enemy.nameEn || enemy.name}!`), 'good');
@@ -888,7 +906,7 @@ export function dealDamage(enemy, rawDmg, label) {
 
       flashStage('loot');
       log(tx(`🌟 奇蹟討伐！成功擊敗【${enemy.nameZh}】，獲得 5 倍經驗與滿地稀有秘寶！`, `🌟 Slain Rare Mutant ${enemy.nameEn}! 5x Gold & Rare Loot dropped!`), 'gold');
-      showToast(tx(`🌟 討伐變異稀有怪成功！快拾取 5 倍秘寶！`, `🌟 Rare Mutant Defeated!`), 'loot');
+      showToast(tx('🌟 討伐變異稀有怪成功！快拾取 5 倍秘寶！', '🌟 Rare Mutant Defeated!'), 'loot');
       if (broadcastEvent) {
         broadcastEvent(`🌟 稀有狩獵！在 ${d.floor}F 成功討伐了變異稀有怪【${enemy.nameZh}】！`);
       }
@@ -966,7 +984,7 @@ export function attackEnemy(enemy, isBoss, mageStyle = 'magic') {
     askQuiz(
       'attack',
       () => execHit(isCrit ? 1.65 : 1.1, isCrit ? '⚡爆擊共鳴' : '精準共鳴'),
-      () => execHit(0.55 + (job === 'MAGE' && p.talents?.B3 ? 0.1 : 0), '偏折')
+      () => execHit(0.55 + (job === 'MAGE' && p.talents?.B3 ? p.talents.B3 * 0.1 : 0), '偏折')
     );
   } else {
     execHit(1.0);
@@ -1027,6 +1045,7 @@ export function triggerActiveNormalAttack(preferredEnemy = null, forcedMageStyle
   });
 }
 
+// 支援三階充能強化：0珠=0.65x, 1珠=⚡翠綠1.25x, 2珠=🔥紫電1.50x, 3珠=👑極限1.85x + CD-1
 export function useSkill(skillId) {
   const { state, tx, log, showToast, askQuiz, renderAll, renderDungeon } = hooks;
   if (!state.dungeon || !document.getElementById('modalLayer')?.classList.contains('hidden')) return;
@@ -1037,63 +1056,80 @@ export function useSkill(skillId) {
     if (!skill) return;
     const cd = state.dungeon.cooldowns[skillId] || 0;
     if (cd > 0) { showToast(tx('技能冷卻中', 'Skill on cooldown'), 'bad'); return; }
-    if ((state.player.rpg.mp ?? 0) < skill[4]) { showToast(tx('MP 不足！', 'Not enough MP!'), 'bad'); return; }
-
-    if (skill[5] !== 0) {
-      const range = job === 'WARRIOR' ? (skillId === 'w_7' ? 3 : 2) : (job === 'MAGE' ? 3 : 4);
-      const preTargets = state.dungeon.enemies.filter((e) => Math.abs(e.x - state.dungeon.player.x) <= range && Math.abs(e.y - state.dungeon.player.y) <= range);
-      if (!preTargets.length && state.dungeon.enemies.length) {
-        showToast(tx('技能射程內沒有敵人！', 'No enemy in range!'), 'bad');
-        return;
-      }
+    if ((state.player.rpg.mp ?? 0) < skill[4]) {
+      showToast(tx(`MP 不足（需 ${skill[4]} MP）！`, `Need ${skill[4]} MP!`), 'bad');
+      return;
     }
 
-    const runSkill = (fullPower) => {
+    const runSkill = (orbTier = 0) => {
+      const tier = typeof orbTier === 'boolean' ? (orbTier ? 1 : 0) : (Number(orbTier) || 0);
       const st = stats();
       const p = state.player.rpg;
-      p.mp -= skill[4];
-      state.dungeon.cooldowns[skillId] = skillId.endsWith('_7') ? 5 : 3;
+      p.mp = Math.max(0, (p.mp ?? st.maxMp) - skill[4]);
+
+      const baseCd = Number(skill[3]) || 2;
+      state.dungeon.cooldowns[skillId] = tier >= 3 ? Math.max(1, baseCd - 1) : baseCd;
+
+      const tierMult = tier === 3 ? 1.85 : tier === 2 ? 1.50 : tier === 1 ? 1.25 : 0.65;
+      const tierTag = tier === 3 ? '👑極限共鳴' : tier === 2 ? '🔥紫電超載' : tier === 1 ? '⚡翠綠共鳴' : '';
+      const burstCol = tier === 3 ? '#fde047' : tier === 2 ? '#e879f9' : '#34d399';
 
       if (skill[5] === 0) {
-        if (skillId === 'm_2') {
-          const heal = Math.floor(st.maxHp * (fullPower ? 0.42 : 0.16) * (1 + (p.talents?.A1 || 0) * 0.25));
-          p.hp = Math.min(st.maxHp, p.hp + heal);
-          floatText(state.dungeon.player.x, state.dungeon.player.y, `+${heal}`, 'heal');
-          log(tx(`${skill[1]}${fullPower ? '【⚡共鳴滿力】' : ''}回復了 ${heal} HP！`, `Restored ${heal} HP!`), 'good');
+        if (skillId === 'm_6' || skillId === 'r_5') {
+          const heal = Math.floor(st.maxHp * 0.28 * tierMult);
+          p.hp = Math.min(st.maxHp, (p.hp ?? st.maxHp) + heal);
+          spawnPickupFx(state.dungeon.player.x, state.dungeon.player.y, burstCol);
+          floatText(state.dungeon.player.x, state.dungeon.player.y, `+${heal} HP`, 'heal', '#4ade80');
+          log(tx(`${skill[1]}${tierTag ? `【${tierTag}】` : ''}回復了 ${heal} HP！`, `Restored ${heal} HP!`), 'good');
         } else {
           const shMult = 1 + (p.job === 'WARRIOR' && p.talents?.A1 ? p.talents.A1 * 0.20 : 0);
-          p.shield = Math.floor(st.maxHp * (fullPower ? 0.32 : 0.14) * shMult);
-          log(tx(`${skill[1]}${fullPower ? '【⚡共鳴滿力】' : ''}展開了 ${p.shield} 點護盾！`, `Shield +${p.shield}!`), 'good');
+          p.shield = Math.floor(st.maxHp * 0.22 * tierMult * shMult);
+          spawnPickupFx(state.dungeon.player.x, state.dungeon.player.y, burstCol);
+          floatText(state.dungeon.player.x, state.dungeon.player.y, `+🛡${p.shield}`, 'shield-hit');
+          log(tx(`${skill[1]}${tierTag ? `【${tierTag}】` : ''}展開了 ${p.shield} 點護盾！`, `Shield +${p.shield}!`), 'good');
         }
       } else {
         const range = job === 'WARRIOR' ? (skillId === 'w_7' ? 3 : 2) : (job === 'MAGE' ? 3 : 4);
         const targets = state.dungeon.enemies.filter((e) => Math.abs(e.x - state.dungeon.player.x) <= range && Math.abs(e.y - state.dungeon.player.y) <= range);
         const lvBonus = p.level >= 75 ? 1.3 : p.level >= 45 ? 1.15 : 1.0;
         const rSkillMult = 1 + (job === 'RANGER' && p.talents?.A1 ? p.talents.A1 * 0.12 : 0);
-        const mult = (skill[5] / 100) * lvBonus * rSkillMult * (fullPower ? 1.0 : 0.52);
+        const mult = (skill[5] / 100) * lvBonus * rSkillMult * tierMult;
         const base = job === 'MAGE' ? st.magAtk : st.phyAtk;
         const maxTargets = ['w_3', 'w_7', 'r_3', 'r_4', 'r_6', 'm_1', 'm_3', 'm_4', 'm_7'].includes(skillId) ? 5 : 1;
 
-        const skillLabel = fullPower ? `⚡${skill[1]}・滿力` : skill[1];
+        const skillLabel = tier >= 2
+          ? `💥${skill[1]}・${tierTag}`
+          : (tier === 1 ? `⚡${skill[1]}・${tierTag}` : skill[1]);
+
+        if (!targets.length) {
+          log(tx(`${skill[1]} 施放，但射程（${range}格）內沒有敵人！`, `${skill[1]} missed (no target in range)!`), 'bad');
+        }
+
         targets.slice(0, maxTargets).forEach((e) => {
           if (job !== 'WARRIOR') {
             spawnProjectileFx(state.dungeon.player.x, state.dungeon.player.y, e.x, e.y, job === 'RANGER' ? 'arrow' : 'magic');
           }
+          if (tier >= 1) {
+            spawnDeathBurstFx(e.x, e.y, burstCol, tier >= 3);
+          }
           const dmg = Math.max(1, Math.floor(base * mult));
           dealDamage(e, dmg, skillLabel);
-          if (skillId === 'w_4' && fullPower) p.hp = Math.min(st.maxHp, p.hp + Math.floor(dmg * 0.3));
+          if (skillId === 'w_4' && tier >= 1) {
+            p.hp = Math.min(st.maxHp, p.hp + Math.floor(dmg * (0.22 + tier * 0.08)));
+          }
         });
       }
+      updateCooldowns();
       enemyTurn();
       renderAll();
       renderDungeon();
     };
 
     if (state.atbMode) {
-      const hasOrb = consumeResonanceOrb();
-      runSkill(hasOrb);
+      const orbTier = consumeResonanceOrb();
+      runSkill(orbTier);
     } else {
-      askQuiz('skill', () => runSkill(true), () => runSkill(false));
+      askQuiz('skill', () => runSkill(1), () => runSkill(0));
     }
   });
 }
@@ -1145,7 +1181,9 @@ export function enemyTurn(fromAtbTick = false) {
       for (const [nx, ny] of cand) {
         const chestBlocked = d.chests.some((c) => !c.opened && c.x === nx && c.y === ny);
         if (d.grid[ny]?.[nx] === 1 && !chestBlocked && !(nx === d.player.x && ny === d.player.y) && !d.enemies.some((o) => o !== e && o.x === nx && o.y === ny)) {
-          e.x = nx; e.y = ny; break;
+          e.x = nx;
+          e.y = ny;
+          break;
         }
       }
     }
